@@ -27,7 +27,7 @@ case "$(uname -s)" in
 esac
 
 # Reviewers, run at the same time on every milestone.
-CODEX_REVIEW_MODEL="${CODEX_REVIEW_MODEL:-gpt-6.1-sol}"        # never astra (owner, 2026-10-03)
+CODEX_REVIEW_MODEL="${CODEX_REVIEW_MODEL:-gpt-6.2-sol}"        # never astra (owner, 2026-10-03)
 CODEX_REVIEW_EFFORT="${CODEX_REVIEW_EFFORT:-xhigh}"
 CURSOR_REVIEW_MODEL="${CURSOR_REVIEW_MODEL:-grok-4.7-xhigh}"   # owner's Cursor review choice
 CARBON_REVIEW_MODEL="${CARBON_REVIEW_MODEL:-gemini-4-carbon-high}"    # agy's reviewer; high for reviews, medium for work; Argon no longer used (owner, 2026-11-10)
@@ -35,7 +35,7 @@ CARBON_REVIEW_MODEL="${CARBON_REVIEW_MODEL:-gemini-4-carbon-high}"    # agy's re
 # An override of "auto", or of a model with "astra" in its name (any case), is ignored and the
 # default above is kept. Other overrides stand.
 _never_a_reviewer() { case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in auto|*astra*) return 0 ;; esac; return 1; }
-if _never_a_reviewer "$CODEX_REVIEW_MODEL"; then CODEX_REVIEW_MODEL="gpt-6.1-sol"; fi
+if _never_a_reviewer "$CODEX_REVIEW_MODEL"; then CODEX_REVIEW_MODEL="gpt-6.2-sol"; fi
 if _never_a_reviewer "$CURSOR_REVIEW_MODEL"; then CURSOR_REVIEW_MODEL="grok-4.7-xhigh"; fi
 if _never_a_reviewer "$CARBON_REVIEW_MODEL"; then CARBON_REVIEW_MODEL="gemini-4-carbon-high"; fi
 if [ "$(printf '%s' "$CODEX_REVIEW_EFFORT" | tr '[:upper:]' '[:lower:]')" = auto ]; then CODEX_REVIEW_EFFORT="xhigh"; fi
@@ -51,8 +51,8 @@ CURSOR_FABLE_MODEL="claude-fable-5-2-high"       # that step-up when Claude is o
 AGY_OPUS_MODEL="claude-opus-5-5-high"            # hard: 1st fallback, the same Opus 5.5 on the Antigravity plan
 CURSOR_OPUS_MODEL="claude-opus-5-5-high"         # hard: 2nd fallback; medium: 3rd. Opus 5.5 on Cursor's plan
 AGY_CARBON_MODEL="gemini-4-carbon-medium"        # medium: 1st fallback; hard: 3rd. High is too slow for work
-CODEX_HARD_MODEL="gpt-6-astra"                   # hard: 4th fallback
-CODEX_WORKER_MODEL="gpt-6.1-sol"                 # medium: 2nd fallback; easy: 3rd
+CODEX_HARD_MODEL="gpt-6.2-astra"                   # hard: 4th fallback
+CODEX_WORKER_MODEL="gpt-6.2-sol"                 # medium: 2nd fallback; easy: 3rd
 CODEX_WORKER_EFFORT="xhigh"                      # every codex worker; dispatch.sh passes it
 CURSOR_EASY_MODEL="cursor-grok-4.6-high-fast"    # easy: 1st fallback
 AGY_EASY_MODEL="gemini-4-hydrogen-high"   # easy: 2nd fallback; Hydrogen replaced Flash (owner, 2026-11-12)

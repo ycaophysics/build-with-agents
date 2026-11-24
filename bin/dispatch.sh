@@ -154,7 +154,7 @@ case "$RUNNER" in
     # files, which looks like a broken repo. On macOS and Linux its workspace-write sandbox would
     # refuse the report and verdict, which go to the build folder outside the worktree. A worker
     # that edits, runs tests and writes its report needs full access. The effort is set here, not
-    # left to the owner's ~/.codex/config.toml (Codex's own default for gpt-6.1-sol is low).
+    # left to the owner's ~/.codex/config.toml (Codex's own default for gpt-6.2-sol is low).
     printf '%s' "$PROMPT" | run_with_deadline codex exec - -m "$MODEL" -s danger-full-access \
       -c "model_reasoning_effort=\"$CODEX_WORKER_EFFORT\"" -C "$WT_W" -o "$(runner_path "$BUILD/logs/$TASK-$STAMP.last.md")" >"$LOG" 2>&1; rc=$? ;;
   ollama|lmstudio|lemonade)
