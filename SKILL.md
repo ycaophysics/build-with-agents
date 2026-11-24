@@ -75,10 +75,11 @@ the plan (and any notes). `<SKILL>` below means this skill's folder,
 | Reviewer | codex | `gpt-6.2-sol`, reasoning `xhigh`, read-only. **Never astra.** | `review.sh` |
 | Reviewer | cursor-agent | `grok-4.7-xhigh`, plan mode (read-only) | `review.sh` |
 | Reviewer | agy | `gemini-4-carbon-high`, behind a read-only guard. **Never Argon** (Carbon is better: owner, 2026-11-10). | `review.sh` |
+| Reviewer when Codex is rate-limited or `LOW` | Claude subagent | Fable 5.2 (`claude-fable-5-2`): `general-purpose` with `model: "fable"`, `effort: "high"`, told to read the milestone's review brief and change nothing; its final message is the report (owner, 2026-11-24) | Agent tool |
 
 The model IDs also live in `<SKILL>/bin/roster.sh`; change both in the same edit. Never pick a
 model outside this table, never fall back to `auto`, never swap a reviewer's model because it is
-down. If a task looks too big for its tier, move it up a tier. "Never astra" is a reviewer rule:
+down (the one exception: Codex's review seat goes to Fable when Codex is out, owner 2026-11-24). If a task looks too big for its tier, move it up a tier. "Never astra" is a reviewer rule:
 Astra is a hard task's last fallback and the model when Codex leads. No fallback list holds two
 models that draw on the same `usage.py` line (see **Allowance**), because a rate-limited or `LOW`
 line is marked down as a whole. agy has two lines, so agy Opus and agy Carbon can share the hard
