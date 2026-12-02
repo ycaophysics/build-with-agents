@@ -61,7 +61,7 @@ the plan (and any notes). `<SKILL>` below means this skill's folder,
 | Lead | this Claude Code session | Opus 5.5 | |
 | Lead when Claude Code is out (see **When Codex is the lead**) | codex | `gpt-6.2-astra` | the owner |
 | Worker, hard and medium tasks | Claude subagent | Opus 5.5 (`claude-opus-5-5`): the repo's `opus-high` agent if `.claude/agents/opus-high.md` exists; else `general-purpose` with `model: "opus"`, `effort: "high"` | Agent tool |
-| Worker, hard task still blocked after its follow-up (its step up) | Claude subagent | Fable 5.2 (`claude-fable-5-2`): `general-purpose` with `model: "fable"`, `effort: "high"` | Agent tool |
+| Worker, a very difficult hard task still blocked after its follow-up (its step up; owner, 2026-12-02: "fable is only for very difficult tasks") | Claude subagent | Fable 5.2 (`claude-fable-5-2`): `general-purpose` with `model: "fable"`, `effort: "high"` | Agent tool |
 | Worker, easy tasks | Claude subagent | Sonnet 5.5 (`claude-sonnet-5-5`): `general-purpose` with `model: "sonnet"`, `effort: "high"` | Agent tool |
 | Worker, hard when Claude Code is out | agy | `claude-opus-5-5-high` (the same Opus 5.5, Antigravity plan) | `dispatch.sh` (outside workers must be allowed) |
 | Worker, hard second fallback; medium third fallback | cursor-agent | `claude-opus-5-5-high` (Opus 5.5 on Cursor's plan) | `dispatch.sh` (allowed) |
@@ -71,6 +71,7 @@ the plan (and any notes). `<SKILL>` below means this skill's folder,
 | Worker, a hard task's step up when Claude Code is out | cursor-agent | `claude-fable-5-2-high` | `dispatch.sh` (allowed) |
 | Worker, easy when Claude Code is out | cursor-agent | `cursor-grok-4.6-high-fast` | `dispatch.sh` (allowed) |
 | Worker, easy second fallback | agy | `gemini-4-hydrogen-high` | `dispatch.sh` (allowed) |
+| Worker, easier and quicker tasks (owner, 2026-12-02) | agy | `gemini-4-neon-high` | `dispatch.sh` (allowed) |
 | Worker, easy only, tried first when the owner turns local models on | ollama, lmstudio or lemonade (a local server, driven by codex, qwen or opencode: `LOCAL_HARNESS`) | the model the owner names: `OLLAMA_MODEL`, `LMSTUDIO_MODEL`, `LEMONADE_MODEL` | `dispatch.sh` (allowed) |
 | Reviewer | codex | `gpt-6.2-sol`, reasoning `xhigh`, read-only. **Never astra.** | `review.sh` |
 | Reviewer | cursor-agent | `grok-4.7-xhigh`, plan mode (read-only) | `review.sh` |

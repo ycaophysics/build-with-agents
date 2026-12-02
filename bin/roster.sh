@@ -56,6 +56,7 @@ CODEX_WORKER_MODEL="gpt-6.2-sol"                 # medium: 2nd fallback; easy: 3
 CODEX_WORKER_EFFORT="xhigh"                      # every codex worker; dispatch.sh passes it
 CURSOR_EASY_MODEL="cursor-grok-4.6-high-fast"    # easy: 1st fallback
 AGY_EASY_MODEL="gemini-4-hydrogen-high"   # easy: 2nd fallback; Hydrogen replaced Flash (owner, 2026-11-12)
+AGY_NEON_MODEL="gemini-4-neon-high"       # easier, quicker tasks (owner, 2026-12-02: "Easier quicker tasks can be deployed to gemini 4 neon high")
 
 # Local models: Ollama, LM Studio and Lemonade, each driven by a harness (LOCAL_HARNESS): Codex CLI
 # against the server's OpenAI-compatible Responses endpoint, or Qwen Code or OpenCode against its
@@ -100,7 +101,7 @@ local_up() {  # local_up <runner>: its server answers and lists the model the ow
 worker_models() {  # worker_models <claude|agy|cursor|codex|ollama|lmstudio|lemonade>
   case "$1" in
     claude) echo "$CLAUDE_WORKER_MODEL $CLAUDE_EASY_MODEL $CLAUDE_STEPUP_MODEL" ;;
-    agy)    echo "$AGY_OPUS_MODEL $AGY_CARBON_MODEL $AGY_EASY_MODEL" ;;
+    agy)    echo "$AGY_OPUS_MODEL $AGY_CARBON_MODEL $AGY_EASY_MODEL $AGY_NEON_MODEL" ;;
     cursor) echo "$CURSOR_OPUS_MODEL $CURSOR_FABLE_MODEL $CURSOR_EASY_MODEL" ;;
     codex)  echo "$CODEX_HARD_MODEL $CODEX_WORKER_MODEL" ;;
     ollama)   echo "$OLLAMA_MODEL" ;;
