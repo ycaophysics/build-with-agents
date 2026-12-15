@@ -59,14 +59,14 @@ the plan (and any notes). `<SKILL>` below means this skill's folder,
 | Seat | Runner | Model | Started by |
 |---|---|---|---|
 | Lead | this Claude Code session | Opus 5.5 | |
-| Lead when Claude Code is out (see **When Codex is the lead**) | codex | `gpt-6.2-astra` | the owner |
+| Lead when Claude Code is out (see **When Codex is the lead**) | codex | `gpt-6.3-astra` | the owner |
 | Worker, hard and medium tasks | Claude subagent | Opus 5.5 (`claude-opus-5-5`): the repo's `opus-high` agent if `.claude/agents/opus-high.md` exists; else `general-purpose` with `model: "opus"`, `effort: "high"` | Agent tool |
 | Worker, a very difficult hard task still blocked after its follow-up (its step up; owner, 2026-12-02: "fable is only for very difficult tasks") | Claude subagent | Fable 5.2 (`claude-fable-5-2`): `general-purpose` with `model: "fable"`, `effort: "high"` | Agent tool |
 | Worker, easy tasks | Claude subagent | Sonnet 5.5 (`claude-sonnet-5-5`): `general-purpose` with `model: "sonnet"`, `effort: "high"` | Agent tool |
 | Worker, hard when Claude Code is out | agy | `claude-opus-5-5-high` (the same Opus 5.5, Antigravity plan) | `dispatch.sh` (outside workers must be allowed) |
 | Worker, hard second fallback; medium third fallback | cursor-agent | `claude-opus-5-5-high` (Opus 5.5 on Cursor's plan) | `dispatch.sh` (allowed) |
 | Worker, hard third fallback; medium when Claude Code is out | agy | `gemini-4-carbon-medium` (high is too slow for work) | `dispatch.sh` (allowed) |
-| Worker, hard fourth fallback | codex | `gpt-6.2-astra`, reasoning `xhigh` | `dispatch.sh` (allowed) |
+| Worker, hard fourth fallback | codex | `gpt-6.3-astra`, reasoning `xhigh` | `dispatch.sh` (allowed) |
 | Worker, medium second fallback; easy third fallback | codex | `gpt-6.2-sol`, reasoning `xhigh` | `dispatch.sh` (allowed) |
 | Worker, a hard task's step up when Claude Code is out | cursor-agent | `claude-fable-5-2-high` | `dispatch.sh` (allowed) |
 | Worker, easy when Claude Code is out | cursor-agent | `cursor-grok-4.6-high-fast` | `dispatch.sh` (allowed) |
@@ -389,16 +389,16 @@ Either resume here when it resets, or the owner hands the lead to Codex, which r
 file, from a terminal in the worktree:
 
 ```
-codex exec -m gpt-6.2-astra -s danger-full-access -C "<worktree>" "Read <SKILL>/SKILL.md and act as the lead. Resume the build whose status file is <build>/status.md. You are the lead described in its section 'When Codex is the lead'."
+codex exec -m gpt-6.3-astra -s danger-full-access -C "<worktree>" "Read <SKILL>/SKILL.md and act as the lead. Resume the build whose status file is <build>/status.md. You are the lead described in its section 'When Codex is the lead'."
 ```
 
 ## When Codex is the lead
 
-The roster's lead seat is Codex `gpt-6.2-astra`; Cursor or agy may lead the same way if the owner
+The roster's lead seat is Codex `gpt-6.3-astra`; Cursor or agy may lead the same way if the owner
 starts one with this skill. A lead without Claude Code's Agent tool sends every worker through
 `dispatch.sh` (Codex launched with `-s danger-full-access` may run it): hard to
 `claude claude-opus-5-5` (on `RATELIMITED`: `agy claude-opus-5-5-high`, then
-`cursor claude-opus-5-5-high`, then `agy gemini-4-carbon-medium`, then `codex gpt-6.2-astra`; a
+`cursor claude-opus-5-5-high`, then `agy gemini-4-carbon-medium`, then `codex gpt-6.3-astra`; a
 hard task's step up goes to `claude claude-fable-5-2`, or `cursor claude-fable-5-2-high` on
 `RATELIMITED`, and to section 6 if neither runs), medium to `claude claude-opus-5-5` first (on
 `RATELIMITED`: `agy gemini-4-carbon-medium`, then `codex gpt-6.2-sol`, then
