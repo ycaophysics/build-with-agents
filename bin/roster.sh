@@ -7,6 +7,10 @@
 # ~/.local/bin. CURSOR_AGENT and AGY override every place below. Otherwise the first place that
 # exists wins; when none does, the first one is kept, so preflight's "NOT FOUND at <path>" names
 # where the installer would have put it.
+# Cursor's CLI is the Grok CLI since 2026-12-05: cursor-agent.cmd (and agent.cmd) start
+# ~/.grok/bin/agent-host.exe, and `cursor-agent --version` prints "grok <version> ... [unified]".
+# The scripts still call it cursor-agent and the runner is still "cursor"; cursor_is_grok below
+# tells the two apart where their flags differ.
 _first_found() {  # _first_found <candidate>...  (an empty candidate is skipped)
   local c
   for c in "$@"; do [ -n "$c" ] && [ -e "$c" ] && { printf '%s' "$c"; return; }; done
@@ -29,16 +33,25 @@ esac
 # Reviewers, run at the same time on every milestone.
 CODEX_REVIEW_MODEL="${CODEX_REVIEW_MODEL:-gpt-6.2-sol}"        # never astra (owner, 2026-10-03)
 CODEX_REVIEW_EFFORT="${CODEX_REVIEW_EFFORT:-xhigh}"
-CURSOR_REVIEW_MODEL="${CURSOR_REVIEW_MODEL:-grok-4.7-xhigh}"   # owner's Cursor review choice
+# Grok 4.7 is Cursor's current Grok (owner, 2026-12-09). A configuration is one
+# argument: grok-4.7[context=256k|500k,reasoning_effort=low|medium|high|xhigh,fast=true|false].
+# These seats use 256k. 500k costs more. Both configurations below answered on 2026-12-16.
+CURSOR_REVIEW_MODEL="${CURSOR_REVIEW_MODEL:-grok-4.7[context=256k,reasoning_effort=xhigh,fast=false]}"   # extra high, fast=false
 CARBON_REVIEW_MODEL="${CARBON_REVIEW_MODEL:-gemini-4-carbon-high}"    # agy's reviewer; high for reviews, medium for work; Argon no longer used (owner, 2026-11-10)
+# Codex's seat when Codex is rate limited or LOW (owner, 2026-11-24: "Review with Fable subagent if
+# Codex is out"). review.sh runs it as the reviewer "fable": claude -p, plan mode, read tools only.
+FABLE_REVIEW_MODEL="${FABLE_REVIEW_MODEL:-claude-fable-5-2}"
+FABLE_REVIEW_EFFORT="${FABLE_REVIEW_EFFORT:-high}"
 
 # An override of "auto", or of a model with "astra" in its name (any case), is ignored and the
 # default above is kept. Other overrides stand.
 _never_a_reviewer() { case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in auto|*astra*) return 0 ;; esac; return 1; }
 if _never_a_reviewer "$CODEX_REVIEW_MODEL"; then CODEX_REVIEW_MODEL="gpt-6.2-sol"; fi
-if _never_a_reviewer "$CURSOR_REVIEW_MODEL"; then CURSOR_REVIEW_MODEL="grok-4.7-xhigh"; fi
+if _never_a_reviewer "$CURSOR_REVIEW_MODEL"; then CURSOR_REVIEW_MODEL="grok-4.7[context=256k,reasoning_effort=xhigh,fast=false]"; fi
 if _never_a_reviewer "$CARBON_REVIEW_MODEL"; then CARBON_REVIEW_MODEL="gemini-4-carbon-high"; fi
+if _never_a_reviewer "$FABLE_REVIEW_MODEL"; then FABLE_REVIEW_MODEL="claude-fable-5-2"; fi
 if [ "$(printf '%s' "$CODEX_REVIEW_EFFORT" | tr '[:upper:]' '[:lower:]')" = auto ]; then CODEX_REVIEW_EFFORT="xhigh"; fi
+if [ "$(printf '%s' "$FABLE_REVIEW_EFFORT" | tr '[:upper:]' '[:lower:]')" = auto ]; then FABLE_REVIEW_EFFORT="high"; fi
 
 # Workers (owner, 2026-11-12). No fallback list holds two models on the same usage.py line: a line
 # that is rate limited or LOW is marked down as a whole, so a second model on it would never be
@@ -51,12 +64,16 @@ CURSOR_FABLE_MODEL="claude-fable-5-2-high"       # that step-up when Claude is o
 AGY_OPUS_MODEL="claude-opus-5-5-high"            # hard: 1st fallback, the same Opus 5.5 on the Antigravity plan
 CURSOR_OPUS_MODEL="claude-opus-5-5-high"         # hard: 2nd fallback; medium: 3rd. Opus 5.5 on Cursor's plan
 AGY_CARBON_MODEL="gemini-4-carbon-medium"        # medium: 1st fallback; hard: 3rd. High is too slow for work
-CODEX_HARD_MODEL="gpt-6.3-astra"                   # hard: 4th fallback
+AGY_CARBON_HIGH_MODEL="gemini-4-carbon-high"     # hard, only when the owner names it (2026-11-17: "Hard work goes to agy carbon high")
+CODEX_HARD_MODEL="gpt-6.3-astra"                 # hard: 4th fallback
 CODEX_WORKER_MODEL="gpt-6.2-sol"                 # medium: 2nd fallback; easy: 3rd
 CODEX_WORKER_EFFORT="xhigh"                      # every codex worker; dispatch.sh passes it
-CURSOR_EASY_MODEL="cursor-grok-4.6-high-fast"    # easy: 1st fallback
+CURSOR_EASY_MODEL="grok-4.7[context=256k,reasoning_effort=high,fast=true]"    # easy: 1st fallback. high, fast (owner, 2026-12-09)
 AGY_EASY_MODEL="gemini-4-hydrogen-high"   # easy: 2nd fallback; Hydrogen replaced Flash (owner, 2026-11-12)
 AGY_NEON_MODEL="gemini-4-neon-high"       # easier, quicker tasks (owner, 2026-12-02: "Easier quicker tasks can be deployed to gemini 4 neon high")
+# Cursor bills its API models (Opus and Fable here) from a monthly allowance of their own, apart
+# from Grok: on 2026-12-16 both answered "You've hit your usage limit ... your monthly cycle ends
+# on 12/21/2026" while Grok answered. A rate limit on one of them marks down only those two.
 
 # Local models: Ollama, LM Studio and Lemonade, each driven by a harness (LOCAL_HARNESS): Codex CLI
 # against the server's OpenAI-compatible Responses endpoint, or Qwen Code or OpenCode against its
@@ -101,11 +118,39 @@ local_up() {  # local_up <runner>: its server answers and lists the model the ow
 worker_models() {  # worker_models <claude|agy|cursor|codex|ollama|lmstudio|lemonade>
   case "$1" in
     claude) echo "$CLAUDE_WORKER_MODEL $CLAUDE_EASY_MODEL $CLAUDE_STEPUP_MODEL" ;;
-    agy)    echo "$AGY_OPUS_MODEL $AGY_CARBON_MODEL $AGY_EASY_MODEL $AGY_NEON_MODEL" ;;
+    agy)    echo "$AGY_OPUS_MODEL $AGY_CARBON_MODEL $AGY_CARBON_HIGH_MODEL $AGY_EASY_MODEL $AGY_NEON_MODEL" ;;
     cursor) echo "$CURSOR_OPUS_MODEL $CURSOR_FABLE_MODEL $CURSOR_EASY_MODEL" ;;
     codex)  echo "$CODEX_HARD_MODEL $CODEX_WORKER_MODEL" ;;
     ollama)   echo "$OLLAMA_MODEL" ;;
     lmstudio) echo "$LMSTUDIO_MODEL" ;;
     lemonade) echo "$LEMONADE_MODEL" ;;
   esac
+}
+
+# The Cursor CLI's two kinds. Call these after deadline.sh is sourced.
+cursor_is_grok() {  # true when $CURSOR is the Grok CLI; asked once per script
+  if [ -z "${_CURSOR_FLAVOR:-}" ]; then
+    case "$(run_deadline 30 "$CURSOR" --version 2>/dev/null | head -1)" in
+      grok*) _CURSOR_FLAVOR=grok ;;
+      *) _CURSOR_FLAVOR=classic ;;
+    esac
+  fi
+  [ "$_CURSOR_FLAVOR" = grok ]
+}
+cursor_trust() {  # cursor_trust <folder>: the Grok CLI refuses an --add-dir folder it has not been
+  # told to trust ("not trusted; run grok there with --trust", 2026-12-10). This records the trust
+  # with no model call (checked 2026-12-16). The classic CLI needs nothing.
+  cursor_is_grok || return 0
+  run_deadline 60 "$CURSOR" --trust --workspace "$1" --list-models >/dev/null 2>&1
+}
+
+# git_safe_dir <path>: on a drive that keeps no file owners (exFAT, like D: on the owner's PC), git
+# refuses every repository there as "dubious ownership". Then safe.directory=* is set for this
+# script and the runners it starts, through git's GIT_CONFIG_* variables and never in a config
+# file, as the owner's lab builds did (2026-12-02). Anywhere else it changes nothing.
+git_safe_dir() {
+  git -C "$1" rev-parse --git-dir >/dev/null 2>&1 && return 0
+  LC_ALL=C LANGUAGE=C git -C "$1" rev-parse --git-dir 2>&1 | grep -q "dubious ownership" || return 0
+  local n="${GIT_CONFIG_COUNT:-0}"
+  export "GIT_CONFIG_KEY_$n=safe.directory" "GIT_CONFIG_VALUE_$n=*" "GIT_CONFIG_COUNT=$((n + 1))"
 }

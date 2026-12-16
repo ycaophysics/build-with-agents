@@ -5,6 +5,14 @@
 # the command has exited, so a caller that cleans up afterwards (dispatch.sh removes the task
 # lock) never does so while a worker is still writing.
 #
+# A caller may also name files that mean "finished": DEADLINE_DONE_FILES (one path per line) and
+# DEADLINE_DONE_GRACE (seconds, 0 = off), and files that must also have gone quiet:
+# DEADLINE_QUIET_FILES (one path per line; a log, say). Once every done file exists and is not
+# empty, and neither they nor the quiet files have changed for that many seconds while the command
+# still runs, the command is stopped the same way and 125 is returned. dispatch.sh uses it for agy
+# workers, which wrote their report and verdict and then sat idle until their deadline ("waiting
+# for 1 background task", 2026-12-02).
+#
 # GNU timeout is not used: on Windows it often stops only the wrapper and leaves agy, Node or
 # Codex running, and macOS does not have it. Here the command runs in the background, and at the
 # deadline its whole process tree is killed:
@@ -78,12 +86,38 @@ run_deadline() {
     "$@" <&0 & pid=$!
   fi
   start=$SECONDS
+  local grace="${DEADLINE_DONE_GRACE:-0}" f all sig last="" since=0
+  local -a done_files=() watched=()
+  if [ "$grace" -gt 0 ] 2>/dev/null && [ -n "${DEADLINE_DONE_FILES:-}" ]; then
+    while IFS= read -r f; do [ -n "$f" ] && done_files+=("$f"); done <<EOF
+$DEADLINE_DONE_FILES
+EOF
+    watched=("${done_files[@]}")
+    while IFS= read -r f; do [ -n "$f" ] && watched+=("$f"); done <<EOF
+${DEADLINE_QUIET_FILES:-}
+EOF
+  fi
   while kill -0 "$pid" 2>/dev/null; do
     if [ $((SECONDS - start)) -ge "$secs" ]; then
       _deadline_kill_tree "$pid" "$own_group"
       # Wait for the child itself to be gone before returning.
       wait "$pid" 2>/dev/null
       return 124
+    fi
+    if [ "${#done_files[@]}" -gt 0 ]; then
+      all=yes
+      for f in "${done_files[@]}"; do [ -s "$f" ] || { all=""; break; }; done
+      if [ -n "$all" ]; then
+        sig="$(cksum "${watched[@]}" 2>/dev/null)"
+        if [ "$sig" != "$last" ]; then last="$sig"; since=$SECONDS
+        elif [ $((SECONDS - since)) -ge "$grace" ]; then
+          _deadline_kill_tree "$pid" "$own_group"
+          wait "$pid" 2>/dev/null
+          return 125
+        fi
+      else
+        last=""
+      fi
     fi
     sleep 1
   done

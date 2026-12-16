@@ -1,29 +1,41 @@
 #!/usr/bin/env bash
 # Hand one build task to one outside worker and print ONE line, so the lead's context never
 # holds a worker transcript. Claude subagents do not go through here: the lead starts them with
-# its own Agent tool. This is for cursor-agent, agy, codex, and `claude -p` when the lead is
-# not Claude Code. It also runs the local models (Ollama, LM Studio, Lemonade) through Codex CLI
-# Qwen Code or OpenCode (LOCAL_HARNESS in roster.sh), when the owner has turned them on, and only
-# for an easy task.
+# its own Agent tool. This is for cursor-agent (the Grok CLI since 2026-12-05), agy, codex, and
+# `claude -p` when the lead is not Claude Code. It also runs the local models (Ollama, LM Studio,
+# Lemonade) through Codex CLI, Qwen Code or OpenCode (LOCAL_HARNESS in roster.sh), when the owner
+# has turned them on, and only for an easy task.
 #
 #   dispatch.sh <task> <runner> <model> <brief> <worktree> <build-dir>
 #     runner: claude | agy | cursor | codex | ollama | lmstudio | lemonade
 #
-#   dispatch.sh E3 cursor cursor-grok-4.6-high-fast  <build>/briefs/E3.md  <worktree>  <build>
-#   dispatch.sh D1 agy    claude-opus-5-5-high       <build>/briefs/D1.md  <worktree>  <build>
-#   dispatch.sh E4 ollama qwen3.8:27b                <build>/briefs/E4.md  <worktree>  <build>
+#   dispatch.sh E3 cursor 'grok-4.7[context=256k,reasoning_effort=high,fast=true]' <build>/briefs/E3.md <worktree> <build>
+#   dispatch.sh D1 agy    claude-opus-5-5-high  <build>/briefs/D1.md <worktree> <build>
+#   dispatch.sh E4 ollama qwen3.8:27b           <build>/briefs/E4.md <worktree> <build>
+#
+# A Grok configuration is one argument: quote it, because the brackets are part of the id.
 #
 # The worker writes two files, and they are all the lead reads:
 #   <build>/reports/<task>.md      its final report (STATUS, COMMITS, FILES CHANGED, ...)
 #   <build>/logs/<task>.verdict    the single word PASS or FAIL
 # The full transcript goes to <build>/logs/<task>-<stamp>.log and is never read whole.
 #
+# The deadline comes from the brief's "Tier:" line: hard 90 minutes, medium 60, easy 40 (the
+# owner's numbers, 2026-12-02; runs that passed took 39 to 88 minutes). DISPATCH_TIMEOUT, in
+# seconds, overrides all three. An agy worker still running DISPATCH_DONE_GRACE seconds (default
+# 180) after its report and verdict stopped changing, with nothing new in its log either, is
+# stopped then, and its line says so: agy sat idle after finishing ("waiting for 1 background
+# task", 2026-12-02) until its deadline. No other runner has been seen doing that.
+#
 # Exit codes:
-#   0   PASS        the runner exited 0, the verdict file says PASS, and the report is written
+#   0   PASS        the verdict file says PASS, the report is written, and the runner exited 0 or
+#                   was stopped after its handoff (the line says which)
 #   1   FAIL        runner error, VERIFYFAIL, NOVERDICT, EMPTY, or a PASS verdict without a
 #                   clean exit or without a report
-#   86  RATELIMITED rate limited, out of credit, or logged out: reroute, do not wait
-#   87  TIMEOUT     hung and killed at the deadline (DISPATCH_TIMEOUT, default 3600 s)
+#   86  RATELIMITED rate limited or out of credit; LOGGEDOUT, the runner needs the owner's login.
+#                   Either way: reroute, do not wait
+#   87  TIMEOUT     still running at the deadline, and stopped. When it had already written its
+#                   report and verdict, the line says so: check that work as you would a PASS
 #   2   usage, missing file, the task is already running (lock), a model that is not one of this
 #       runner's worker models in roster.sh (NOTINROSTER), or a runner that is not installed
 #       (NORUNNER; for a local runner, also a server that does not answer or does not list the
@@ -43,8 +55,19 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/roster.sh"   # CURSOR and AGY (where those runners live), CODEX_WORKER_EFFORT
 # shellcheck source=deadline.sh
 . "$HERE/deadline.sh"  # run_deadline: stops the whole process tree at the deadline
-TIMEOUT="${DISPATCH_TIMEOUT:-3600}"
 CLAUDE_EFFORT="${DISPATCH_EFFORT:-high}"
+GRACE="${DISPATCH_DONE_GRACE:-180}"
+
+# Exact membership. A case pattern would treat the brackets in a Grok configuration as a glob.
+roster_has() {
+  local allowed="$1" want="$2" a
+  set -f
+  for a in $allowed; do
+    if [ "$a" = "$want" ]; then set +f; return 0; fi
+  done
+  set +f
+  return 1
+}
 
 if [ "$#" -ne 6 ]; then
   echo "usage: dispatch.sh <task> <claude|agy|cursor|codex|ollama|lmstudio|lemonade> <model> <brief> <worktree> <build-dir>" >&2
@@ -63,14 +86,18 @@ ALLOWED="$(worker_models "$RUNNER")"
 if [ -n "$LOCAL" ] && [ -z "$ALLOWED" ]; then
   echo "$TASK $RUNNER NOTINROSTER no $RUNNER model is set; the owner names one ($(printf '%s' "$RUNNER" | tr '[:lower:]' '[:upper:]')_MODEL in local.env)" >&2; exit 2
 fi
-case " $ALLOWED " in *" $MODEL "*) ;; *)
+if ! roster_has "$ALLOWED" "$MODEL"; then
   echo "$TASK $RUNNER NOTINROSTER '$MODEL' is not on the roster as a worker model for $RUNNER (roster.sh); allowed: $ALLOWED" >&2
-  exit 2 ;;
-esac
+  exit 2
+fi
 [ -f "$BRIEF" ] || { echo "$TASK $RUNNER NOBRIEF $BRIEF does not exist" >&2; exit 2; }
-if [ -n "$LOCAL" ] && ! grep -qiE '^Tier:[[:space:]]*easy([[:space:]]|$)' "$BRIEF"; then
+# The first word of the brief's "Tier:" line: easy, medium or hard.
+TIER="$(grep -iE '^Tier:' "$BRIEF" | head -1 | sed -E 's/^[Tt][Ii][Ee][Rr]:[[:space:]]*//; s/[^A-Za-z].*$//' | tr '[:upper:]' '[:lower:]')"
+if [ -n "$LOCAL" ] && [ "$TIER" != easy ]; then
   echo "$TASK $RUNNER NOTEASY local models take only easy tasks, and the brief has no 'Tier: easy' line" >&2; exit 2
 fi
+case "$TIER" in hard) DEF_TIMEOUT=5400 ;; easy) DEF_TIMEOUT=2400 ;; *) DEF_TIMEOUT=3600 ;; esac
+TIMEOUT="${DISPATCH_TIMEOUT:-$DEF_TIMEOUT}"
 case "$RUNNER" in
   claude|codex) command -v "$RUNNER" >/dev/null 2>&1 || { echo "$TASK $RUNNER NORUNNER $RUNNER is not on PATH" >&2; exit 2; } ;;
   cursor) [ -e "$CURSOR" ] || { echo "$TASK $RUNNER NORUNNER cursor-agent not found at $CURSOR (set CURSOR_AGENT)" >&2; exit 2; } ;;
@@ -80,6 +107,7 @@ case "$RUNNER" in
     command -v "$LOCAL_HARNESS" >/dev/null 2>&1 || { echo "$TASK $RUNNER NORUNNER $LOCAL_HARNESS, which drives the local models (LOCAL_HARNESS), is not on PATH" >&2; exit 2; }
     local_up "$RUNNER" || { echo "$TASK $RUNNER NORUNNER $(local_url "$RUNNER") does not answer, or does not list $MODEL" >&2; exit 2; } ;;
 esac
+git_safe_dir "$WT"   # a worktree on a drive without file owners (exFAT) needs safe.directory
 git -C "$WT" rev-parse --git-dir >/dev/null 2>&1 || { echo "$TASK $RUNNER NOWORKTREE $WT is not a git checkout" >&2; exit 2; }
 
 mkdir -p "$BUILD/logs" "$BUILD/reports"
@@ -124,7 +152,8 @@ PROMPT="You are an implementation worker doing exactly one task: ${TASK}.
 Read ${BRIEF_W} and follow it exactly. Work only in ${WT_W}.
 When you finish, write two files; they are the only handoff the lead reads, and a chat answer is not one:
 1. ${REPORT_W}: your final report, under 60 lines, with exactly these sections: STATUS (DONE | PARTIAL | BLOCKED), COMMITS (hash + subject), FILES CHANGED, VERIFICATION (each command, exit code, pass/fail counts), OPEN ITEMS, ARTIFACT PATHS.
-2. ${VERDICT_W}: the single word PASS or FAIL. PASS only if the verification commands in your brief actually passed. A PASS with failing tests is worse than FAIL, because it is believed."
+2. ${VERDICT_W}: the single word PASS or FAIL. PASS only if the verification commands in your brief actually passed. A PASS with failing tests is worse than FAIL, because it is believed.
+Write those two files last, when nothing else is left to do: a run may be stopped a few minutes after both stop changing."
 # A local model does not know its own name, and its harness tells it it is Codex, Qwen or
 # OpenCode: left alone, its commits named gpt-6.1-sol, gpt-5.5-codex or "Qwen" (tested 2026-11-17).
 if [ -n "$LOCAL" ]; then
@@ -136,19 +165,39 @@ PROMPT_FILE="$BUILD/logs/$TASK.prompt.md"
 printf '%s\n' "$PROMPT" > "$PROMPT_FILE"
 PROMPT_ONE_LINE="Read $(runner_path "$PROMPT_FILE") and follow it exactly."
 
+# The run ends at the deadline; an agy run also ends DISPATCH_DONE_GRACE seconds after its verdict,
+# report and log have all stopped changing (deadline.sh).
+DEADLINE_DONE_FILES="$VERDICT
+$REPORT"
+DEADLINE_QUIET_FILES="$LOG"
+if [ "$RUNNER" = agy ]; then DEADLINE_DONE_GRACE="$GRACE"; else DEADLINE_DONE_GRACE=0; fi
 run_with_deadline() { run_deadline "$TIMEOUT" "$@"; }
 
 start=$(date +%s)
 case "$RUNNER" in
   claude)
+    # The prompt is an argument, so stdin is closed: claude -p otherwise waits for it ("no stdin
+    # data received in 3s", 2026-12-14).
     (cd "$WT" && run_with_deadline claude -p "$PROMPT" --model "$MODEL" --effort "$CLAUDE_EFFORT" \
-      --permission-mode bypassPermissions --add-dir "$BUILD_W") >"$LOG" 2>&1; rc=$? ;;
+      --permission-mode bypassPermissions --add-dir "$BUILD_W" </dev/null) >"$LOG" 2>&1; rc=$? ;;
   agy)
-    (cd "$WT" && run_with_deadline "$AGY" -p "$PROMPT" --model "$MODEL" --dangerously-skip-permissions \
-      --add-dir "$BUILD_W" --print-timeout 0 --output-format text) >"$LOG" 2>&1; rc=$? ;;
+    agy_once() {
+      (cd "$WT" && run_with_deadline "$AGY" -p "$PROMPT" --model "$MODEL" --dangerously-skip-permissions \
+        --add-dir "$BUILD_W" --print-timeout 0 --output-format text </dev/null) >"$LOG" 2>&1
+    }
+    agy_once; rc=$?
+    # agy now and then refuses a model it lists ("is not recognized as a known model", 2026-12-07);
+    # one more try a little later has worked.
+    if [ "$rc" -ne 0 ] && [ ! -f "$VERDICT" ] && grep -q "is not recognized as a known model" "$LOG" 2>/dev/null; then
+      mv -f "$LOG" "${LOG%.log}-try1.log"; sleep 20; agy_once; rc=$?
+    fi ;;
   cursor)
-    run_with_deadline "$CURSOR" -p --model "$MODEL" --force --trust --workspace "$WT_W" \
-      --add-dir "$BUILD_W" --output-format text "$PROMPT_ONE_LINE" >"$LOG" 2>&1; rc=$? ;;
+    # The Grok CLI refuses an --add-dir folder it does not trust (2026-12-10), so the build folder
+    # is trusted first, with no model call. It also has no --force: its documented flag for an
+    # unattended run is --always-approve (the classic CLI keeps --force).
+    if cursor_is_grok; then cursor_trust "$BUILD_W"; AUTO=--always-approve; else AUTO=--force; fi
+    run_with_deadline "$CURSOR" -p --model "$MODEL" "$AUTO" --trust --workspace "$WT_W" \
+      --add-dir "$BUILD_W" --output-format text "$PROMPT_ONE_LINE" </dev/null >"$LOG" 2>&1; rc=$? ;;
   codex)
     # Codex's Windows sandbox ("unelevated" in ~/.codex/config.toml) cannot create pipes or temp
     # files, which looks like a broken repo. On macOS and Linux its workspace-write sandbox would
@@ -232,36 +281,55 @@ esac
 elapsed=$(( $(date +%s) - start ))
 dur=$(printf '%02d:%02d:%02d' $((elapsed/3600)) $((elapsed%3600/60)) $((elapsed%60)))
 WHO="$RUNNER:$MODEL"
+NOTE=""
+if [ "$rc" -eq 125 ]; then
+  NOTE=" (stopped ${GRACE}s after its report and verdict; the runner had not exited)"; rc=0
+fi
 
 # Only the end of the log is searched, and only when the run did not hand back a verdict: a brief
 # that quotes the words "rate limit" once made a finished task look rate limited. Broad words that
 # also turn up in ordinary crashes (quota, insufficient, a bare 401 or 403, "resets at") are not
 # matched.
+# "unauthorized" and "not authenticated" also turn up in a crashed web app's tests, so they only
+# reroute (as before), without telling the owner to sign in; LOGGEDOUT needs a runner's own words.
 is_rate_limited() {
-  tail -c 4000 "$1" 2>/dev/null | grep -qiE "rate.?limit|usage limit|session limit|hit your limit|spend(ing)? limit|resource[_ -]?exhausted|too many requests|\b429\b|try again (later|in)|overloaded|at capacity|out of credits|unauthori[sz]ed|not authenticated|authentication required|not logged in|log ?in required"
+  tail -c 4000 "$1" 2>/dev/null | grep -qiE "rate.?limit|usage limit|session limit|hit your( [[:alnum:]-]+)? limit|spend(ing)? limit|resource[_ -]?exhausted|too many requests|\b429\b|try again (later|in)|overloaded|at capacity|out of credits|credits? balance is too low|monthly cycle ends|unauthori[sz]ed|not authenticated"
 }
+is_logged_out() {
+  tail -c 4000 "$1" 2>/dev/null | grep -qiE "not logged in|log ?in required|login required|please (log|sign) ?in|sign ?in (is )?required|(codex|cursor-agent|agy|claude|grok) (auth )?login"
+}
+# A worker that writes the verdict from Windows PowerShell leaves a byte-order mark (UTF-8) or a
+# UTF-16 file (seen 2026-11-17): drop the NUL bytes and anything before the first letter.
+verdict_word() { tr -d '\000[:space:]' < "$VERDICT" | LC_ALL=C sed 's/^[^A-Za-z]*//' | tr '[:lower:]' '[:upper:]'; }
 
 if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
-  echo "$TASK $WHO TIMEOUT ${TIMEOUT}s $dur log=$LOG"; exit 87
+  left=""
+  if [ -f "$VERDICT" ] && [ -s "$REPORT" ]; then
+    if [ "$(verdict_word)" = PASS ]; then
+      left=" (its report and a PASS verdict were written before the deadline: check the work as you would a PASS)"
+    else
+      left=" (its report and a $(verdict_word) verdict were written before the deadline)"
+    fi
+  fi
+  echo "$TASK $WHO TIMEOUT ${TIMEOUT}s $dur log=$LOG$left"; exit 87
 fi
 if [ ! -f "$VERDICT" ]; then
+  if is_logged_out "$LOG"; then echo "$TASK $WHO LOGGEDOUT the runner needs the owner's login $dur log=$LOG"; exit 86; fi
   if is_rate_limited "$LOG"; then echo "$TASK $WHO RATELIMITED $dur log=$LOG"; exit 86; fi
   if [ "$rc" -ne 0 ]; then echo "$TASK $WHO FAIL rc=$rc $dur log=$LOG"; exit 1; fi
   if [ ! -s "$LOG" ]; then echo "$TASK $WHO EMPTY no output $dur log=$LOG"; exit 1; fi
   echo "$TASK $WHO NOVERDICT exited 0 but wrote no verdict $dur log=$LOG"; exit 1
 fi
 
-# A worker that writes the verdict from Windows PowerShell leaves a byte-order mark (UTF-8) or a
-# UTF-16 file (seen 2026-11-17): drop the NUL bytes and anything before the first letter.
-v="$(tr -d '\000[:space:]' < "$VERDICT" | LC_ALL=C sed 's/^[^A-Za-z]*//' | tr '[:lower:]' '[:upper:]')"
+v="$(verdict_word)"
 if [ "$v" = "PASS" ]; then
   # PASS counts only with a clean exit and a written report.
-  if [ "$rc" -ne 0 ]; then
-    echo "$TASK $WHO FAIL rc=$rc verdict says PASS but the runner exited with an error $dur log=$LOG"; exit 1
-  fi
   if [ ! -s "$REPORT" ]; then
     echo "$TASK $WHO FAIL verdict says PASS but the report $REPORT is missing or empty $dur log=$LOG"; exit 1
   fi
-  echo "$TASK $WHO PASS $dur report=$REPORT"; exit 0
+  if [ "$rc" -ne 0 ]; then
+    echo "$TASK $WHO FAIL rc=$rc verdict says PASS and the report is written, but the runner exited with an error (it may have failed after its handoff: check the work as you would a PASS) $dur log=$LOG"; exit 1
+  fi
+  echo "$TASK $WHO PASS $dur report=$REPORT$NOTE"; exit 0
 fi
-echo "$TASK $WHO VERIFYFAIL verdict=$v $dur report=$REPORT"; exit 1
+echo "$TASK $WHO VERIFYFAIL verdict=$v $dur report=$REPORT$NOTE"; exit 1

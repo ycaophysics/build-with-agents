@@ -22,9 +22,9 @@ Every rule the lead follows is in [SKILL.md](SKILL.md).
 
 - Windows with Git Bash, macOS, or Linux. The scripts need bash 3.2 or later, so the bash that ships with macOS is enough.
 - Claude Code.
-- Python 3, for the allowance check (`python3`, or `python` on Windows).
+- Python 3, for the allowance check and for writing worker briefs (`python3`, or `python` on Windows).
 - quota-cli for the allowance check. The installer installs it (see below).
-- Optional: the Codex CLI, cursor-agent and agy as reviewers and outside workers; Node.js for the agy review guard; Hermes as a second source for agy's allowance; a local model server (Ollama, LM Studio or Lemonade) with the Codex CLI, Qwen Code or OpenCode to drive it, for easy tasks. A missing tool is reported, and the build goes on without it.
+- Optional: the Codex CLI, cursor-agent (Cursor's CLI, which is the Grok CLI since December 2026) and agy as reviewers and outside workers; Claude Code's own CLI (`claude -p`) for the Fable review seat; Node.js for the agy review guard; Hermes as a second source for agy's allowance; a local model server (Ollama, LM Studio or Lemonade) with the Codex CLI, Qwen Code or OpenCode to drive it, for easy tasks. A missing tool is reported, and the build goes on without it.
 
 ## Install
 
@@ -80,7 +80,7 @@ bash ~/.claude/skills/build-with-agents/install.sh --remove
 
 ## How a build runs
 
-1. Setup. The lead checks that nothing else is editing the repo, makes a branch and a worktree from the base branch, checks every runner's login, models and allowance, and runs the repo's tests once to record anything that already failed before the build started.
+1. Setup. On a shared cluster's login node the lead runs nothing heavy (see below). It checks that nothing else is editing the repo, makes a branch and a worktree from the base branch, checks every runner's login, models and allowance, runs the repo's tests once to record anything that already failed before the build started, and writes the values every worker brief shares.
 2. Planning. It uses the plan's own milestones when there are any. Otherwise it makes two to four, ordered so the first one ends in something you can see or run. Each task is sized hard, medium or easy.
 3. Work. Each task goes to a worker with a written brief. When the worker finishes, the lead checks its commits and reruns its tests.
 4. Review. At the end of each milestone, three reviewers read the change at the same time. Problems that matter get one repair, and the rest go on a follow-up list.
@@ -94,21 +94,29 @@ The lead has to last the whole build, so it reads each worker's final report and
 
 ### Work stays out of your checkout
 
-The build happens on a new branch in its own worktree next to your repo (`../<repo>-wt-<slug>`). Workers may not edit the main checkout, push, merge, open a pull request, or stage with `git add -A`. Only one worker edits the build worktree at a time. Tasks that touch separate files and do not wait on each other can run in parallel, up to eight at once, each in its own worktree. The lead checks that each one stayed inside its own files, cherry-picks their commits back one at a time, and if a cherry-pick conflicts it aborts it and records that task as not merged. Once a batch is back, it runs the repo's checks before any task that depends on it starts.
+The build happens on a new branch in its own worktree next to your repo (`../<repo>-wt-<slug>`). Workers may not edit the main checkout, push, merge, open a pull request, or stage with `git add -A`. Only one worker edits the build worktree at a time. Tasks that touch separate files and do not wait on each other can run in parallel, up to eight at once, each in its own worktree. [bin/task.sh](bin/task.sh) starts each one from the build branch's head and brings it back: it checks that the task stayed inside its own files, cherry-picks its commits, removes its worktree and branch, and confirms the folder is gone. If a cherry-pick conflicts it aborts it, and the lead records that task as not merged. Once a batch is back, the lead runs the repo's whole test suite before any task that depends on it starts.
+
+A batch of parallel workers can exhaust a machine: eight workers each running a whole test suite once left 0.2 GB of 112 GB free. So in a batch each worker runs only the tests its task touches, capped with `--maxprocesses`, and the lead runs the whole suite once afterwards. Each task that starts a server gets ports of its own, and a list that every task adds a line to (a registry, an index) is left to the lead, who adds all the lines in one commit.
 
 Build files go in `~/.claude/plans/<slug>-build/`: a copy of the plan, `status.md`, and folders for briefs, worker reports, logs and reviews.
+
+A repo on a drive that does not record file owners (exFAT) makes git refuse it as "dubious ownership". The scripts then allow it for their own run through git's `GIT_CONFIG_*` variables, never in a config file.
+
+### Briefs
+
+Every worker gets a brief: the skill's worker rules ([templates/worker-rules.md](templates/worker-rules.md)) with this build's values filled in, then its task. The lead writes the values once (`briefs/_build.md`: the worktree, branch, main checkout, Python, tool notes and data rules) and a short file per task, and [bin/brief.py](bin/brief.py) puts them together. It refuses to write a brief with a missing value (the lead writes `none` where the repo has none) or an unfilled placeholder such as `<SOME_PATH>`, which a worker would otherwise read as an instruction it cannot follow; code such as `Option<UUID>` in a task is left alone.
 
 ### Tasks are sized, and the size picks the model
 
 | Size | What it covers | Default worker | When Claude is out |
 |---|---|---|---|
-| Hard | Money, orders, accounts, state machines, concurrency, migrations: anything where a mistake loses money or data | Claude subagent, Opus 5.5 at high effort | agy Opus 5.5, then Cursor Opus 5.5, then agy Gemini 4 Carbon (medium), then Codex `gpt-6.3-astra` at `xhigh` |
+| Hard | Money, orders, accounts, state machines, concurrency, migrations: anything where a mistake loses money or data | Claude subagent, Opus 5.5 at high effort | agy Opus 5.5, then Cursor Opus 5.5, then agy Gemini 4 Carbon (medium), then Codex `gpt-6.3-astra` at `xhigh`. When you name agy Gemini 4 Carbon (high) for hard work, it goes first |
 | Medium | Plumbing with real edge cases, tests that need thought, screens | Claude subagent, Opus 5.5 at high effort | agy Gemini 4 Carbon (medium), then Codex `gpt-6.2-sol` at `xhigh`, then Cursor Opus 5.5 |
-| Easy | Mechanical, fully specified changes such as renames, copy edits from given text, or a test from a given table | Claude subagent, Sonnet 5.5 at high effort, after a local model when you turn those on | Cursor `cursor-grok-4.6-high-fast`, then agy Gemini 4 Hydrogen, then Codex `gpt-6.2-sol` at `xhigh` |
+| Easy | Mechanical, fully specified changes such as renames, copy edits from given text, or a test from a given table | Claude subagent, Sonnet 5.5 at high effort, after a local model when you turn those on | Cursor Grok 4.7 high fast (`grok-4.7[context=256k,reasoning_effort=high,fast=true]`), then agy Gemini 4 Hydrogen, then Codex `gpt-6.2-sol` at `xhigh` |
 
-If the repo has `.claude/agents/opus-high.md`, hard and medium tasks use that agent. Codex uses GPT-6.3 Astra when it leads a build or takes a hard task as the last fallback. It uses GPT-6.2 Sol for medium and easy fallbacks. A task that comes back partial or blocked gets one follow-up attempt, then moves up one size once; it never gets a third try at the same size. A hard task has no bigger size, so it moves up to Claude Fable 5.2 instead (Cursor's Fable 5.2 when Claude is out).
+If the repo has `.claude/agents/opus-high.md`, hard and medium tasks use that agent. Codex uses GPT-6.3 Astra when it leads a build or takes a hard task as the last fallback. It uses GPT-6.2 Sol for medium and easy fallbacks. A quick, easy job, such as the quick repair of a review finding or a rename, may go to agy Gemini 4 Neon (high) whenever outside workers are allowed, even while Claude has allowance. A task that comes back partial or blocked gets one follow-up attempt, then moves up one size once; it never gets a third try at the same size. A hard task has no bigger size, so it moves up to Claude Fable 5.2 instead (Cursor's Fable 5.2 when Claude is out). Fable also takes a hard task that would otherwise wait for a runner, as long as Claude's allowance rules let a Claude worker run, and never takes easy work.
 
-No fallback list holds two models that draw on the same allowance. When an allowance is rate limited or nearly used up, the lead marks it down as a whole, so a second model on it would never be tried. agy's Claude and Gemini models have separate allowances, which is why agy can appear twice on the hard list; Cursor and Codex appear once per list.
+No fallback list holds two models that draw on the same allowance. When an allowance is rate limited or nearly used up, the lead marks it down as a whole, so a second model on it would never be tried. agy's Claude and Gemini models have separate allowances, which is why agy can appear twice on the hard list; Cursor and Codex appear once per list. Cursor bills its Opus and Fable from a monthly allowance for API models that is apart from Grok's, so a rate limit on one of them marks down only those two.
 
 Every model ID is in [bin/roster.sh](bin/roster.sh) and in the roster table in SKILL.md. The lead never picks a model outside that list and never falls back to `auto`.
 
@@ -120,15 +128,19 @@ With your permission, Cursor, agy and Codex take tasks when Claude is rate limit
 
 | Result | Meaning |
 |---|---|
-| `PASS` | The worker exited cleanly, wrote its report, and says its verification commands passed |
+| `PASS` | The worker wrote its report, says its verification commands passed, and exited cleanly or was stopped after its handoff (the line says which) |
 | `VERIFYFAIL` | The worker finished and says its checks failed |
 | `FAIL`, `NOVERDICT`, `EMPTY` | The runner crashed, finished without a verdict, or printed nothing |
-| `RATELIMITED` (exit 86) | Rate limited, out of credit, or logged out. The lead moves the task to the next runner at once |
-| `TIMEOUT` (exit 87) | Still running at the deadline (one hour by default) and stopped |
+| `RATELIMITED`, `LOGGEDOUT` (exit 86) | Rate limited or out of credit, or the runner needs your login. The lead moves the task to the next runner at once |
+| `TIMEOUT` (exit 87) | Still running at the deadline and stopped. The line says when the worker had already written its report and verdict |
 | `NOTINROSTER`, `NORUNNER` (exit 2) | Nothing was started: the model is not one of that runner's worker models in [bin/roster.sh](bin/roster.sh) (the line lists the allowed ones), or the runner is not installed. For a local model, also: no model named, the server does not answer or does not list the model, or the harness is missing |
 | `LOCALOFF`, `NOTEASY`, `LOCALBUSY` (exit 2) | Nothing was started: local models are off, the brief is not `Tier: easy`, or that server is already running a task of this build |
 
-A `PASS` verdict with an error exit or a missing report counts as `FAIL`. A lock keeps the same task from being dispatched twice. The full transcript goes to a log file; the lead reads the short report the worker writes.
+The deadline follows the task's size: 90 minutes for hard, 60 for medium, 40 for easy. An agy worker that is still running three minutes after its report, verdict and log all stopped changing is stopped, since agy has sat idle after finishing until its deadline; the prompt tells every worker to write those two files last. A `PASS` verdict with an error exit or a missing report counts as `FAIL`. When the report and verdict were written before a timeout or a crash, the lead checks the work as it would a `PASS`, and keeps it if it holds up. A lock keeps the same task from being dispatched twice. The full transcript goes to a log file; the lead reads the short report the worker writes.
+
+### Cursor's CLI is now the Grok CLI
+
+Since December 2026, `cursor-agent` starts the Grok CLI (`cursor-agent --version` prints `grok ...`). It ignores the old `--mode` and `--force` flags, refuses an `--add-dir` folder it has not been told to trust, and a headless run cannot approve a shell command or a read outside its workspace, so it waits and ends with no report. The scripts work around each of these. The Cursor reviewer gets the review packet copied into its checkout, plan mode, and no shell, subagent or web tools. A Cursor worker's build folder is trusted first, with no model call, and the worker runs with `--always-approve`. With the classic Cursor CLI, the scripts use the old flags.
 
 ### Local models
 
@@ -150,19 +162,21 @@ Tested on Windows on 2026-11-17, with `qwen3.8:27b` on Ollama (context 262,144 t
 
 | Line | Read from | Covers |
 |---|---|---|
-| `claude` | quota-cli | the lead and every Claude subagent |
+| `claude` | quota-cli | the lead and every Claude subagent, the Fable review seat included |
 | `codex` | quota-cli | Codex as reviewer and as worker |
-| `cursor` | quota-cli | Cursor as reviewer and as worker |
-| `agy-gemini` | quota-cli (Gemini pool) | agy Gemini 4 Carbon and Gemini 4 Hydrogen |
+| `cursor` | quota-cli, or `cursor-agent usage --json` when quota-cli cannot read it | Cursor's monthly plan: the Cursor reviewer and Cursor Grok |
+| `agy-gemini` | quota-cli (Gemini pool) | agy Gemini 4 Carbon, Hydrogen and Neon |
 | `agy-claude` | quota-cli (Claude/GPT pool) | agy Opus |
 
-quota-cli reads each tool's saved login without changing it. It reads agy's own login from version 0.4.0. If quota-cli cannot read agy and Hermes is installed, Hermes (`hermes usage`) fills in the two agy lines, so you don't need Hermes. On macOS the `cursor` line shows `unknown`: cursor-agent keeps its login in the Keychain there, and quota-cli 0.4.0 reads it only from `~/.config/cursor/auth.json`. A line is `LOW` when any window has 10% or less left, `RESERVE` when one has 25% or less and none is `LOW`, `unknown` when its numbers could not be read, and `ok` otherwise. The check only reads, usually takes about 10 seconds (80 at most), and never stops a build. Anything in the tools' output that looks like an email address, a login token or a home folder is hidden.
+quota-cli reads each tool's saved login without changing it. It reads agy's own login from version 0.4.0. If quota-cli cannot read agy and Hermes is installed, Hermes (`hermes usage`) fills in the two agy lines, so you don't need Hermes. quota-cli cannot find the Grok CLI's login, so the `cursor` line then comes from `cursor-agent usage --json`. Two allowances show in no line: Cursor's Opus and Fable, which Cursor bills monthly apart from Grok (`preflight.sh --live` checks them), and agy's AI credits, which can run out while its windows show room. A line is `LOW` when any window has 10% or less left, `RESERVE` when one has 25% or less and none is `LOW`, `unknown` when its numbers could not be read, and `ok` otherwise. The check only reads, usually takes about 10 seconds (80 at most), and never stops a build. Anything in the tools' output that looks like an email address, a login token or a home folder is hidden.
 
-The lead runs the check at setup, before each milestone review, after any `RATELIMITED` result, and at the end. A `LOW` worker is treated as rate limited before it is tried, so its task goes to the next runner for that size, and it comes back once a later check shows it `ok`. If `claude` itself is `LOW`, tasks go to outside workers when you have allowed them, and the lead tells you what is left and when it resets. Reviewers run even when `LOW`. `RESERVE` keeps what is left for the seats that must not run dry: while a milestone review is still to come, an outside worker on a `RESERVE` line that also carries a reviewer (`codex`, `cursor`, `agy-gemini`) is skipped like a `LOW` one, and when `claude` is at `RESERVE` its workers run one at a time so the lead has enough to finish. An `unknown` line changes nothing. The first and last checks go in the final report, so you can see what the build used.
+The lead runs the check at setup, before each milestone review, after any `RATELIMITED` result, and at the end. A `LOW` worker is treated as rate limited before it is tried, so its task goes to the next runner for that size, and it comes back once a later check shows it `ok`. If `claude` itself is `LOW`, tasks go to outside workers when you have allowed them, and the lead tells you what is left and when it resets. Reviewers run even when `LOW`, Codex included; only a Codex that is out (a window at 0%, or rate limited during its review) gives its seat to Fable. `RESERVE` keeps what is left for the seats that must not run dry: while a milestone review is still to come, an outside worker on a `RESERVE` line that also carries a reviewer (`codex`, `cursor`, `agy-gemini`) is skipped like a `LOW` one, and when `claude` is at `RESERVE` its workers run one at a time so the lead has enough to finish. An `unknown` line changes nothing. The first and last checks go in the final report, so you can see what the build used.
+
+Allowance that is about to reset is spent, not saved: when `claude` is `LOW` or `RESERVE` only because of a weekly window that resets within 8 hours, or you say a reset is coming, Claude workers run as usual, up to eight at once. The 5-hour window still counts, because running it out stops the lead as well. And nothing waits for a runner while another seat can take the task: a hard task that would wait goes to a Claude Fable 5.2 subagent.
 
 ### Rate limits partway through a task
 
-A runner can still run out between allowance checks. When a worker hands back no verdict, `dispatch.sh` searches the last 4,000 bytes of its log for messages such as "rate limit", "usage limit", "429", "out of credits" or "not logged in". A match makes the result `RATELIMITED`, and the lead moves the task to the next runner without waiting. [bin/review.sh](bin/review.sh) does the same for reviewers.
+A runner can still run out between allowance checks. When a worker hands back no verdict, `dispatch.sh` searches the last 4,000 bytes of its log for messages such as "rate limit", "usage limit", "You've hit your 5-hour limit", "429", "out of credits" or "AI credits balance is too low". A match makes the result `RATELIMITED`, and the lead moves the task to the next runner without waiting. A login message ("not logged in", "authentication required") makes it `LOGGEDOUT`, rerouted the same way. [bin/review.sh](bin/review.sh) does the same for reviewers.
 
 ### Milestone reviews
 
@@ -171,12 +185,13 @@ At the end of each milestone the lead runs the full test suite, pins the head co
 | Reviewer | Model | Kept read-only by | Stopped after |
 |---|---|---|---|
 | Codex | `gpt-6.2-sol`, reasoning `xhigh` | Codex's read-only sandbox | 45 minutes |
-| Cursor | `grok-4.7-xhigh` | Cursor's plan mode | 45 minutes |
+| Cursor | `grok-4.7[context=256k,reasoning_effort=xhigh,fast=false]` | plan mode, with its shell, subagent and web tools removed; it reads a copy of the packet placed in its checkout | 45 minutes |
 | agy | Gemini 4 Carbon (high) | a hook, [bin/agy-readonly-guard.mjs](bin/agy-readonly-guard.mjs), that allows only file reading, listing and search tools | 90 minutes |
+| Fable, in Codex's seat when Codex is out | Claude Fable 5.2, effort high: a subagent of the lead, or `claude -p` through `review.sh` for a lead without subagents | told to change nothing; through `review.sh`, plan mode with only the Read, Grep and Glob tools | 45 minutes |
 
-A review usually takes 10 to 25 minutes. Reviewers are sometimes wrong, so the lead checks each finding against the code itself. A big problem gets one repair and no second review round. Big means money moving wrongly, data lost or written where it must not be, a false or misleading sentence on a screen, a security hole, failing tests or build, a screen that visibly misses its approved design, or a change that does not do what the plan says. Smaller findings go on the follow-up list.
+A review usually takes 10 to 30 minutes. Reviewers are sometimes wrong, so the lead checks each finding against the code itself. A big problem gets one repair and no second review round; the repair is reviewed with the next milestone, and the lead checks the last milestone's repairs itself. Big means money moving wrongly, data lost or written where it must not be, a false or misleading sentence on a screen, a security hole, failing tests or build, a screen that visibly misses its approved design, or a change that does not do what the plan says. Smaller findings go on the follow-up list.
 
-If a reviewer cannot run, the others carry on and the lead records what that reviewer did not read. It never writes the missing review itself or swaps in another model. You can run some of the reviewers by naming them, for example `review.sh m1 <checkout> <build> carbon` for a Carbon review alone. If the plan names an extra reviewer, such as Claude Opus 5.5, the lead runs it too.
+If a reviewer cannot run, the others carry on and the lead records what that reviewer did not read. A reviewer that failed at startup or on a connection error, not a timeout, may run once more. The lead never writes the missing review itself or swaps in another model, except Codex's seat. Reviewers run at the same time, and each report reaches `reviews/` only when all of them have finished, so none can read another's. You can run some of the reviewers by naming them, for example `review.sh m1 <checkout> <build> carbon` for a Carbon review alone, or `review.sh m1 <checkout> <build> fable cursor carbon` when Codex is out and the lead has no subagents. If the plan names an extra reviewer, such as Claude Opus 5.5, the lead runs it too.
 
 ### The lead checks what workers claim
 
@@ -194,7 +209,11 @@ A task that stays blocked, or a repair that fails, does not stop the build eithe
 
 Since the state is on disk, `/build-with-agents resume <build folder>` picks a build up where it stopped. For each task still marked as running, the lead checks whether the work landed and verifies it if so. If not, it makes sure no worker is still running that task before it dispatches it again. Finished work is never redone.
 
-If Claude Code's own usage runs out, the lead stops along with its workers. You can resume when the window resets, or start Codex as the lead from a terminal in the worktree. Codex reads the same SKILL.md and status file and sends every task through `dispatch.sh`. The command is in SKILL.md under "Resume". Cursor or agy can lead the same way.
+If Claude Code's own usage runs out, the lead stops along with its workers. You can resume when the window resets, or start Codex as the lead from a terminal in the worktree. Codex reads the same SKILL.md and status file and sends every task through `dispatch.sh`. The command is in SKILL.md under "Resume". Cursor or agy can lead the same way. Codex's approval check may stop the reviews because they send your code to other providers, so a Codex lead asks you once, at setup, which providers may receive it.
+
+### Shared clusters
+
+On a shared cluster's login node (a host name that starts with `login`, as on NERSC or TACC), the lead only reads and edits files, uses git, and submits and watches jobs. Workers, reviewers, parallel pools and `pytest -n auto` go into an `sbatch` job or a `salloc` session instead.
 
 ### Final report
 
@@ -204,7 +223,7 @@ The report covers what now works (with screenshots for screen changes), every ch
 
 ### Runner checks and deadlines
 
-[bin/preflight.sh](bin/preflight.sh) prints one line per runner: whether it is installed and logged in, its version, and whether every model in the roster is available to it. When local models are on, it adds one line per server: whether it answers and lists the named model, which harness drives it and its version, and (for Ollama) the context the model is loaded with. With `--live` it also asks each reviewer model for one word, which takes one to three minutes. A runner that is down is marked in `status.md` and routed around.
+[bin/preflight.sh](bin/preflight.sh) prints one line per runner: whether it is installed and logged in, its version (for Cursor, whether it is the Grok CLI), and whether every model in the roster is available to it. When local models are on, it adds one line per server: whether it answers and lists the named model, which harness drives it and its version, and (for Ollama) the context the model is loaded with. It also says when agy's copy of the skill is out of date. With `--live` it also asks each reviewer model, `claude -p`, and Cursor's Opus and Fable for one word, which takes two to four minutes; a Cursor model that is out of its monthly allowance answers at once and costs nothing. A runner that is down is marked in `status.md` and routed around.
 
 Every outside call has a deadline. GNU `timeout` is not used: on Windows it often stops only the wrapper and leaves agy, Node or Codex running, and macOS does not have it. [bin/deadline.sh](bin/deadline.sh) stops the whole process tree instead. Under Git Bash it uses `taskkill`. On Linux and macOS it starts each call in a process group of its own and stops the group. Linux does this with `setsid`; macOS has no `setsid`, so it uses the Perl that ships with macOS.
 
@@ -228,6 +247,7 @@ The allowance check reads these from the environment, or from `local.env` next t
 | `QUOTA_CLI` | `quota-cli` on PATH, then `~/.cargo/bin`, then `~/.local/bin` | Path to quota-cli |
 | `QUOTA_WATCH` | none | A Python file defining `run_quota_cli(None)`, tried before quota-cli. Useful when quota-cli misreads Cursor on Windows |
 | `HERMES` | `hermes` on PATH, then `%LOCALAPPDATA%\hermes\bin` on Windows or `~/.local/bin` elsewhere | Path to Hermes, which is optional |
+| `CURSOR_AGENT` | where `bin/roster.sh` looks | Path to cursor-agent, asked for Cursor's allowance when quota-cli cannot read it |
 
 Local models are set the same way, from the environment or `local.env`:
 
@@ -244,14 +264,15 @@ The other scripts read these environment variables:
 
 | Variable | Default | What it does |
 |---|---|---|
-| `DISPATCH_TIMEOUT` | 3600 | Seconds before an outside worker is stopped |
+| `DISPATCH_TIMEOUT` | by the brief's tier: 5400 hard, 3600 medium, 2400 easy | Seconds before an outside worker is stopped; set, it applies to every tier |
+| `DISPATCH_DONE_GRACE` | 180 | Seconds an agy worker may keep running after its report, verdict and log stop changing; 0 turns this off |
 | `DISPATCH_EFFORT` | `high` | Effort for `claude -p` workers |
-| `REVIEW_TIMEOUT` | 2700 | Seconds before the Codex and Cursor reviews are stopped |
+| `REVIEW_TIMEOUT` | 2700 | Seconds before the Codex, Cursor and Fable reviews are stopped |
 | `CARBON_REVIEW_TIMEOUT` | 5400 | Seconds before the agy Carbon review is stopped |
-| `CODEX_REVIEW_MODEL`, `CODEX_REVIEW_EFFORT`, `CURSOR_REVIEW_MODEL`, `CARBON_REVIEW_MODEL` | see `bin/roster.sh` | Reviewer models. `auto`, and any model with "astra" in its name, are ignored |
+| `CODEX_REVIEW_MODEL`, `CODEX_REVIEW_EFFORT`, `CURSOR_REVIEW_MODEL`, `CARBON_REVIEW_MODEL`, `FABLE_REVIEW_MODEL`, `FABLE_REVIEW_EFFORT` | see `bin/roster.sh` | Reviewer models. `auto`, and any model with "astra" in its name, are ignored |
 | `CURSOR_AGENT`, `AGY` | under `%LOCALAPPDATA%` on Windows; on PATH, then in `~/.local/bin`, elsewhere | Where cursor-agent and agy are installed |
 
-If `repo-notes.local.md` exists next to SKILL.md, the lead reads the section for the repo it is building and copies its data rules into every worker's brief. Git ignores this file too.
+If `repo-notes.local.md` exists next to SKILL.md, the lead reads the section for the repo it is building and copies its tool notes and data rules into the build's brief values (`briefs/_build.md`), so every worker's brief carries them. Git ignores this file too.
 
 ## Files
 
@@ -259,6 +280,8 @@ If `repo-notes.local.md` exists next to SKILL.md, the lead reads the section for
 |---|---|
 | `SKILL.md` | The runbook the lead follows |
 | `bin/dispatch.sh` | Runs one task on one outside worker |
+| `bin/brief.py` | Writes a worker's brief from the worker rules, the build's values and the task |
+| `bin/task.sh` | Starts a parallel task in its own worktree, and brings it back |
 | `bin/review.sh` | Runs the milestone reviewers |
 | `bin/usage.py` | The allowance check |
 | `bin/preflight.sh` | Checks each runner before a build |

@@ -9,7 +9,8 @@ read whole large files; open only the lines around the change.
 You are reviewing milestone <N> of a build: <ONE-SENTENCE SUMMARY OF WHAT NOW WORKS>.
 
 You are one of several independent reviewers. Review only; do not change any file, do not run
-anything that writes, and do not go online.
+anything that writes, and do not go online. Do not open another reviewer's report in
+`<BUILD>/reviews/`.
 
 Where:
 - The pinned checkout `<REVIEW_CHECKOUT>` at commit `<PIN>` (branch `<BRANCH>`). Read the code
@@ -21,6 +22,10 @@ Where:
 
 What this milestone was meant to do:
 <THE MILESTONE'S TASKS, ONE LINE EACH, WITH THE OWNER DECISIONS THEY CARRY OUT>
+
+Repairs of the last milestone's BIG findings, which this review is the first to read (check that
+each one fixes its finding and breaks nothing else):
+<EACH FINDING IN ONE LINE WITH ITS REPAIR COMMIT, OR "none">
 
 Test results the lead ran itself at the pin:
 <COMMANDS, EXIT CODES, COUNTS>

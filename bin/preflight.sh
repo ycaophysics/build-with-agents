@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Check every runner before a build, one line each. Nothing here edits a file.
 #
-#   preflight.sh          logins, versions, and that every roster model is listed
-#   preflight.sh --live   also asks each reviewer model for one word, read-only (about 1-3 min)
+#   preflight.sh          logins, versions, that every roster model is listed, and that agy's copy
+#                         of this skill is current
+#   preflight.sh --live   also asks each reviewer model, claude -p, and Cursor's Opus and Fable
+#                         worker models for one word, read-only (about 2-4 min). Cursor's Opus and
+#                         Fable have a monthly allowance of their own that usage.py cannot see.
 #
 # A runner that is down does not stop the build: the lead routes around it and writes it in
-# status.md. Only the owner logs a runner in; never handle his credentials.
+# status.md. Only the owner logs a runner in; never handle the owner's credentials.
 
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -22,6 +25,35 @@ listed() {  # listed <file> <model>...  -> names the models missing from the lis
   echo "$miss"
 }
 
+# cursor-agent --list-models prints a base id (grok-4.7, claude-opus-5-5). The roster names a
+# configuration: grok-4.7[context=256k,reasoning_effort=high,fast=true], or a variant slug such
+# as claude-opus-5-5-high. The base id is what the list is checked for.
+cursor_base() {
+  local m="${1%%[*}"
+  case "$m" in
+    cursor-grok-*) m="grok-${m#cursor-grok-}" ;;
+  esac
+  case "$m" in
+    *-fast) m="${m%-fast}" ;;
+  esac
+  case "$m" in
+    *-xhigh) m="${m%-xhigh}" ;;
+    *-high) m="${m%-high}" ;;
+    *-medium) m="${m%-medium}" ;;
+    *-low) m="${m%-low}" ;;
+    *-max) m="${m%-max}" ;;
+  esac
+  printf '%s' "$m"
+}
+cursor_missing() {  # cursor_missing <file> <roster model>... -> those whose base id is not listed
+  local f="$1" miss="" m
+  shift
+  for m in "$@"; do
+    [ -n "$(listed "$f" "$(cursor_base "$m")")" ] && miss="$miss $m"
+  done
+  printf '%s' "$miss"
+}
+
 # Before the runner checks, so a missing timeout is not mistaken for anything a runner printed.
 if command -v timeout >/dev/null 2>&1; then
   echo "timeout: available"
@@ -29,9 +61,19 @@ else
   echo "timeout: MISSING (not needed: these checks, dispatch.sh and review.sh use bin/deadline.sh)"
 fi
 
-# Claude Code
+# Claude Code. Its CLI (claude -p) runs the fable review seat, and workers when the lead is not
+# Claude Code.
 if command -v claude >/dev/null 2>&1; then
-  echo "claude : ok, $(claude --version 2>/dev/null | head -1); workers run as subagents of this session"
+  line="claude : ok, $(claude --version 2>/dev/null | head -1); workers run as subagents of this session"
+  if [ -n "$LIVE" ]; then
+    if run_deadline 120 claude -p "Reply with the single word READY." --model "$CLAUDE_EASY_MODEL" --tools "" \
+         </dev/null >"$T/claude.txt" 2>&1 && grep -qi ready "$T/claude.txt"; then
+      line="$line; claude -p answered"
+    else
+      line="$line; claude -p DID NOT ANSWER (the fable review seat and claude -p workers cannot run): $(tail -c 200 "$T/claude.txt" | tr '\n' ' ')"
+    fi
+  fi
+  echo "$line"
 else
   echo "claude : NOT on PATH"
 fi
@@ -75,16 +117,37 @@ if [ -e "$CURSOR" ]; then
     else login="'$CURSOR' login"; fi
     echo "cursor : LOGGED OUT. The owner runs: $login"
   else
-    rmiss="$(listed "$T/cursor.txt" "$CURSOR_REVIEW_MODEL")"
-    miss="$(listed "$T/cursor.txt" "$CURSOR_EASY_MODEL" "$CURSOR_OPUS_MODEL" "$CURSOR_FABLE_MODEL")"
-    line="cursor : ok; review model $CURSOR_REVIEW_MODEL"
+    rmiss="$(cursor_missing "$T/cursor.txt" "$CURSOR_REVIEW_MODEL")"
+    miss="$(cursor_missing "$T/cursor.txt" "$CURSOR_EASY_MODEL" "$CURSOR_OPUS_MODEL" "$CURSOR_FABLE_MODEL")"
+    if cursor_is_grok; then kind="the Grok CLI, $(run_deadline 30 "$CURSOR" --version 2>/dev/null | head -1 | cut -d' ' -f1-2)"
+    else kind="the classic Cursor CLI"; fi
+    line="cursor : ok, $kind; review model $CURSOR_REVIEW_MODEL"
     [ -n "$rmiss" ] && line="$line; REVIEW MODEL NOT LISTED:$rmiss (the Cursor reviewer is unavailable; do not replace it with another model)"
     [ -n "$miss" ] && line="$line; WORKER MODEL NOT LISTED:$miss (skip that entry on its tier's list and tell the owner; never substitute)"
     if [ -n "$LIVE" ]; then
-      if run_deadline 300 "$CURSOR" -p --mode ask --model "$CURSOR_REVIEW_MODEL" --trust --output-format text \
-           "Reply with the single word READY." >"$T/cursor-live.txt" 2>&1 && grep -qi ready "$T/cursor-live.txt"; then
+      # Each probe runs in an empty folder of its own, read-only: the Grok CLI ignores the classic
+      # CLI's --mode, and --trust records the folder it runs in.
+      mkdir -p "$T/cursorws"; cws="$(cygpath -ma "$T/cursorws" 2>/dev/null || printf '%s' "$T/cursorws")"
+      if cursor_is_grok; then ro=(--permission-mode plan --disallowed-tools "run_terminal_cmd,task,web_search,web_fetch")
+      else ro=(--mode ask); fi
+      if run_deadline 300 "$CURSOR" -p "${ro[@]}" --model "$CURSOR_REVIEW_MODEL" --trust --workspace "$cws" --output-format text \
+           "Reply with the single word READY." </dev/null >"$T/cursor-live.txt" 2>&1 && grep -qi ready "$T/cursor-live.txt"; then
         line="$line; answered"
       else line="$line; DID NOT ANSWER: $(tail -c 300 "$T/cursor-live.txt" | tr '\n' ' ')"; fi
+      # Cursor's Opus and Fable draw on Cursor's monthly allowance for API models, not Grok's: both
+      # were out until the cycle ended while Grok answered (2026-12-16). A model that is out
+      # answers at once and costs nothing.
+      wout=""
+      for m in "$CURSOR_OPUS_MODEL" "$CURSOR_FABLE_MODEL"; do
+        run_deadline 300 "$CURSOR" -p "${ro[@]}" --model "$m" --trust --workspace "$cws" --output-format text \
+          "Reply with the single word READY." </dev/null >"$T/cursor-w.txt" 2>&1
+        if grep -qiE "usage limit|hit your( [[:alnum:]-]+)? limit" "$T/cursor-w.txt"; then
+          wout="$wout $m (out of allowance$(grep -oiE 'cycle ends on [0-9/]+' "$T/cursor-w.txt" | head -1 | sed 's/^/; /'))"
+        elif ! grep -qi ready "$T/cursor-w.txt"; then
+          wout="$wout $m (did not answer: $(tail -c 120 "$T/cursor-w.txt" | tr '\n' ' '))"
+        fi
+      done
+      [ -n "$wout" ] && line="$line; WORKER MODEL OUT:$wout (skip it on its tier's list; Cursor Grok and the Cursor reviewer are not affected)"
     fi
     echo "$line"
   fi
@@ -101,13 +164,13 @@ if [ -e "$AGY" ]; then
     echo "agy    : NO MODEL LIST ($(tail -c 200 "$T/agy.txt" | tr '\n' ' ')). The owner opens agy once and signs in"
   else
     rmiss="$(listed "$T/agy.txt" "$CARBON_REVIEW_MODEL")"
-    miss="$(listed "$T/agy.txt" "$AGY_OPUS_MODEL" "$AGY_CARBON_MODEL" "$AGY_EASY_MODEL")"
+    miss="$(listed "$T/agy.txt" "$AGY_OPUS_MODEL" "$AGY_CARBON_MODEL" "$AGY_CARBON_HIGH_MODEL" "$AGY_EASY_MODEL" "$AGY_NEON_MODEL")"
     line="agy    : ok, $(run_deadline 30 "$AGY" --version 2>/dev/null | head -1); review model $CARBON_REVIEW_MODEL"
     [ -n "$rmiss" ] && line="$line; REVIEW MODEL NOT LISTED:$rmiss (the Carbon reviewer is unavailable; do not replace it with another model)"
     [ -n "$miss" ] && line="$line; WORKER MODEL NOT LISTED:$miss (skip that entry on its tier's list and tell the owner; never substitute)"
     if [ -n "$LIVE" ]; then
       mkdir -p "$T/agyws" && (cd "$T/agyws" && run_deadline 300 "$AGY" -p "Reply with the single word READY. Do not use any tools." \
-           --model "$CARBON_REVIEW_MODEL" --sandbox --print-timeout 240s --output-format text) >"$T/agy-live.txt" 2>&1
+           --model "$CARBON_REVIEW_MODEL" --sandbox --print-timeout 240s --output-format text </dev/null) >"$T/agy-live.txt" 2>&1
       if grep -qi ready "$T/agy-live.txt"; then line="$line; answered"
       else line="$line; DID NOT ANSWER: $(tail -c 300 "$T/agy-live.txt" | tr '\n' ' ')"; fi
     fi
@@ -115,6 +178,21 @@ if [ -e "$AGY" ]; then
   fi
 else
   echo "agy    : NOT FOUND at $AGY"
+fi
+
+# agy loads a copy of this skill, not a link, and an agy lead with an old copy follows old rules: an
+# agy-led build met "REVIEW MODEL NOT LISTED: grok-4.7-xhigh" from a stale roster (2026-12-10).
+AGY_COPY="$HOME/.gemini/config/skills/build-with-agents"
+if [ -d "$AGY_COPY" ]; then
+  stale=""
+  for f in $(cd "$HERE/.." && ls SKILL.md bin/*.sh bin/*.py bin/*.mjs templates/*.md 2>/dev/null); do
+    cmp -s "$HERE/../$f" "$AGY_COPY/$f" || stale="$stale $f"
+  done
+  if [ -n "$stale" ]; then
+    echo "skill  : agy's copy at $AGY_COPY is OUT OF DATE ($stale ). Tell the owner; bash install.sh refreshes it"
+  else
+    echo "skill  : agy's copy is current"
+  fi
 fi
 
 # Local models (Ollama, LM Studio, Lemonade): easy tasks only, and only when the owner turns them on.

@@ -26,6 +26,11 @@ no extra features, no refactors, no other tasks, no outside reviewers, no agents
   `<PYTHON> -m pytest <paths> -n auto -q`, from the worktree root); a single small test file may
   run without it. Never drop `-n` from a suite run on your own: if it is rejected, report BLOCKED
   with the error.
+- When other workers run at the same time as you, your task section names only the tests your task
+  touches, often with `--maxprocesses=<N>`: run those as written, not the whole suite (the lead
+  runs it after the batch). When it gives you ports, start servers and browsers only on those.
+- If git answers "dubious ownership", use the setting the notes below give for it, and never change
+  git's own config files.
 - A worktree may have no virtual environment or `node_modules` of its own: use the commands below.
 <TOOL_NOTES>
 - On Windows the default shell may be Windows PowerShell 5.1, which rejects `&&`: one command per
@@ -61,12 +66,14 @@ no extra features, no refactors, no other tasks, no outside reviewers, no agents
 It is all the lead reads. Under 60 lines, exactly these sections:
 STATUS (DONE | PARTIAL | BLOCKED), COMMITS (hash + subject), FILES CHANGED, VERIFICATION (each
 command, exit code, pass/fail counts), OPEN ITEMS, ARTIFACT PATHS. Report failures truthfully;
-never claim a check you did not run.
+never claim a check you did not run. STATUS is DONE only when everything your task asked for is
+done: anything it asked for that is still undone makes it PARTIAL, and goes under OPEN ITEMS.
 
 If the prompt that started you names a report file and a one-word verdict file, write the report
 to the first and PASS or FAIL to the second: those two files are the handoff, and your chat
-message is not. Write PASS only if the verification commands in this brief passed. Otherwise your
-final message is the report.
+message is not. Write them last, when nothing else is left to do: a run is stopped a few minutes
+after both stop changing. Write PASS only if the verification commands in this brief passed.
+Otherwise your final message is the report.
 
 ---
 

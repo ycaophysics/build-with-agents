@@ -4,11 +4,15 @@
     python3 -I usage.py      (python -I usage.py on Windows)
 
 Every runner is read from quota-cli (install.sh installs it), which reads each CLI's stored login
-read-only and never refreshes it. agy-gemini is agy's Gemini pool, which Gemini Carbon and Hydrogen
-use; agy-claude is its Claude/GPT pool. quota-cli reads agy from version 0.4.0. When it cannot read
-agy, Hermes is asked instead if it is installed (`hermes usage --provider
-antigravity-subscription-directsdk --json`); Hermes is optional. Every source is optional: a source
-that is missing, slow or failing makes its runners "unknown", never "low".
+read-only and never refreshes it. agy-gemini is agy's Gemini pool, which Gemini Carbon, Hydrogen and
+Neon use; agy-claude is its Claude/GPT pool. quota-cli reads agy from version 0.4.0. When it cannot
+read agy, Hermes is asked instead if it is installed (`hermes usage --provider
+antigravity-subscription-directsdk --json`); Hermes is optional. Cursor's CLI is the Grok CLI since
+2026-12-05 and keeps its login where quota-cli 0.4.0 does not look, so when quota-cli cannot read
+Cursor, `cursor-agent usage --json` is asked: Cursor's monthly plan allowance, which Grok uses.
+Cursor's API models (Opus, Fable) have a monthly allowance of their own that no source here shows;
+`preflight.sh --live` checks them. Every source is optional: a source that is missing, slow or
+failing makes its runners "unknown", never "low".
 
 A runner is LOW when any of its windows has USAGE_LOW_PCT percent or less left, and RESERVE when one
 has USAGE_RESERVE_PCT or less but no window is LOW. RESERVE keeps what is left for the seats that must
@@ -17,7 +21,7 @@ not run dry: the reviewers and the lead (SKILL.md, Allowance, says what moves).
 It always exits 0 and never prints a traceback. Every outside call has a deadline, so the whole check
 ends in about 80 seconds at the very most (usually 10): the quota side tries the optional QUOTA_WATCH
 helper for up to 40 seconds and then quota-cli for up to 40, while Hermes, when installed, gets up to
-60 at the same time. It writes nothing, not even a Python cache file.
+60 and cursor-agent up to 40 at the same time. It writes nothing, not even a Python cache file.
 Anything a tool says that looks like an email address, a login token or a home folder is hidden.
 
 Settings come from the environment, or from local.env next to SKILL.md (git ignores that file; save it
@@ -32,6 +36,7 @@ as UTF-8 or as PowerShell's UTF-16). A leading ~ or %VAR% in a path is expanded.
                    sys.exit in it cannot hurt this check; if it fails, quota-cli is used instead.
     HERMES         path to hermes                          (default: PATH, then %LOCALAPPDATA%/hermes/bin on
                                                             Windows or ~/.local/bin elsewhere)
+    CURSOR_AGENT   path to cursor-agent                    (default: where bin/roster.sh looks)
 """
 from __future__ import annotations
 
@@ -40,22 +45,26 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
 SKILL = Path(__file__).resolve().parent.parent
-SETTINGS = ("USAGE_LOW_PCT", "USAGE_RESERVE_PCT", "QUOTA_CLI", "QUOTA_WATCH", "HERMES")
-PATH_SETTINGS = ("QUOTA_CLI", "QUOTA_WATCH", "HERMES")
+SETTINGS = ("USAGE_LOW_PCT", "USAGE_RESERVE_PCT", "QUOTA_CLI", "QUOTA_WATCH", "HERMES", "CURSOR_AGENT")
+PATH_SETTINGS = ("QUOTA_CLI", "QUOTA_WATCH", "HERMES", "CURSOR_AGENT")
 QUOTA_RUNNERS = ("claude", "codex", "cursor")
 AGY_RUNNERS = ("agy-gemini", "agy-claude")
 RUNNERS = QUOTA_RUNNERS + AGY_RUNNERS
-WINDOW_NAMES = {"5h": "5-hour", "wk": "week", "weekly": "week", "plan": "plan period"}
+WINDOW_NAMES = {"5h": "5-hour", "wk": "week", "weekly": "week", "plan": "plan period",
+                "month": "month", "monthly": "month"}
 WATCH_TIMEOUT = 40    # seconds for the QUOTA_WATCH helper
 QUOTA_TIMEOUT = 40    # seconds for quota-cli
 HERMES_TIMEOUT = 60   # seconds for hermes usage
+CURSOR_TIMEOUT = 40   # seconds for cursor-agent usage --json
 
 # Runs in its own Python process: imports the helper by file name and prints its answer as one JSON line.
 WATCH_HELPER = (
@@ -180,9 +189,55 @@ def load_json(text, opener: str):
     raise ValueError("no JSON")
 
 
+def _kill_tree(proc) -> None:
+    try:
+        if os.name == "nt":
+            subprocess.call(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+
+
 def run(cmd, timeout, env=None):
-    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          timeout=timeout, env=env)
+    """subprocess.run with a deadline that holds. subprocess.run on Windows kills only the program it
+    started and then waits, with no limit, for output that a grandchild can hold open forever
+    (cursor-agent.cmd starts agent-host.exe, which can start Grok's background service). Here the
+    output is read on background threads, the whole process tree is stopped at the deadline, and
+    whatever was read is used. Raises subprocess.TimeoutExpired at the deadline, like subprocess.run."""
+    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            env=env, start_new_session=(os.name != "nt"))
+    chunks = {"out": [], "err": []}
+
+    def drain(stream, key):
+        try:
+            for block in iter(lambda: stream.read1(65536), b""):
+                chunks[key].append(block)
+        except (OSError, ValueError):
+            pass
+
+    readers = [threading.Thread(target=drain, args=(proc.stdout, "out"), daemon=True),
+               threading.Thread(target=drain, args=(proc.stderr, "err"), daemon=True)]
+    for t in readers:
+        t.start()
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_tree(proc)
+        raise
+    finally:
+        for t in readers:
+            t.join(timeout=2)   # a grandchild may still hold the pipes: never wait for it
+
+    def text(key):
+        return b"".join(chunks[key]).decode("utf-8", errors="replace")
+
+    return subprocess.CompletedProcess(cmd, proc.returncode, text("out"), text("err"))
 
 
 # ----------------------------------------------------------------------------- quota-cli
@@ -317,21 +372,66 @@ def collect_hermes(cfg: dict) -> dict:
     return out
 
 
+# ----------------------------------------------------------------------------- cursor-agent, for cursor
+def cursor_agent(cfg: dict):
+    """cursor-agent's path, looked for where bin/roster.sh looks; None when it is not installed.
+    CURSOR_AGENT may be a full path, a Git Bash path (/c/...), or a name on PATH."""
+    if cfg.get("CURSOR_AGENT"):
+        p = cfg["CURSOR_AGENT"]
+        if os.name == "nt" and re.match(r"^/[A-Za-z]/", p):
+            p = f"{p[1]}:{p[2:]}"
+        return p if Path(p).is_file() else shutil.which(p)
+    if os.name == "nt":
+        local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        places = [Path(local) / "cursor-agent" / "cursor-agent.cmd", shutil.which("cursor-agent.cmd"),
+                  shutil.which("cursor-agent")]
+    else:
+        places = [shutil.which("cursor-agent"), Path.home() / ".local" / "bin" / "cursor-agent",
+                  "/opt/homebrew/bin/cursor-agent", "/usr/local/bin/cursor-agent"]
+    return next((str(p) for p in places if p and Path(p).is_file()), None)
+
+
+def collect_cursor_cli(cfg: dict) -> dict:
+    """Cursor's plan allowance from the Grok CLI (`usage --json`: usedPercent, resetsAt, period), or {}
+    when cursor-agent is not installed or is the classic CLI, which has no such command."""
+    exe = cursor_agent(cfg)
+    if not exe:
+        return {}
+    try:
+        cp = run([exe, "usage", "--json"], CURSOR_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return unknown("cursor-agent usage timed out", ("cursor",))
+    except OSError as exc:
+        return unknown(f"cursor-agent would not start: {exc}", ("cursor",))
+    try:
+        doc = load_json(cp.stdout, "{")
+    except ValueError:
+        return {}
+    if not isinstance(doc, dict):
+        return {}
+    used = percent(doc.get("usedPercent"))
+    if str(doc.get("status") or "ok").lower() != "ok" or used is None:
+        return unknown("cursor-agent usage: " + str(doc.get("status") or "no percentage")[:100], ("cursor",))
+    period = str(doc.get("period") or "plan")
+    return {"cursor": {"windows": [window(period, 100 - used, iso_epoch(doc.get("resetsAt")))], "problem": None}}
+
+
 def has_numbers(info) -> bool:
     return any(w["left"] is not None for w in (info or {}).get("windows") or [])
 
 
-def merge(quota: dict, hermes: dict) -> dict:
-    """quota-cli's lines, with Hermes filling in an agy line that quota-cli could not read."""
+def merge(quota: dict, hermes: dict, cursor: dict | None = None) -> dict:
+    """quota-cli's lines, with Hermes filling in an agy line and cursor-agent the cursor line, when
+    quota-cli could not read them."""
     out = dict(quota)
-    for r in AGY_RUNNERS:
-        if has_numbers(out.get(r)) or r not in hermes:
+    for r, other, source in [(r, hermes, "Hermes") for r in AGY_RUNNERS] + [("cursor", cursor or {}, "cursor-agent")]:
+        if has_numbers(out.get(r)) or r not in other:
             continue
-        if has_numbers(hermes[r]):
-            out[r] = hermes[r]
+        if has_numbers(other[r]):
+            out[r] = other[r]
         else:
             problem = (out.get(r) or {}).get("problem") or "not reported"
-            out[r] = {"windows": [], "problem": f"{problem}; Hermes: {hermes[r].get('problem')}"}
+            out[r] = {"windows": [], "problem": f"{problem}; {source}: {other[r].get('problem')}"}
     return out
 
 
@@ -354,8 +454,12 @@ def describe(info: dict, low_pct: float, reserve_pct: float | None = None):
     wins = info.get("windows") or []
     if not wins or all(w["left"] is None for w in wins):
         return "unknown", scrub(info.get("problem") or "no data")
+    # quota-cli sometimes adds a second window of the same name with no numbers (Codex: "week 83%
+    # left; week ? left", 2026-12-16); it says nothing, so it is left out.
+    named = {w["name"] for w in wins if w["left"] is not None}
+    wins = [w for w in wins if w["left"] is not None or w["name"] not in named]
     low, reserve, parts = False, False, []
-    for w in sorted(wins, key=lambda w: {"5-hour": 0, "week": 1}.get(w["name"], 2)):  # short window first
+    for w in sorted(wins, key=lambda w: {"5-hour": 0, "week": 1, "month": 2}.get(w["name"], 3)):  # short window first
         if w["left"] is None:
             parts.append(f"{w['name']} ? left")
             continue
@@ -382,10 +486,11 @@ def main() -> int:
         cfg = load_settings()
         low_pct = low_threshold(cfg)
         reserve_pct = reserve_threshold(cfg, low_pct)
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        with ThreadPoolExecutor(max_workers=3) as pool:
             quota = pool.submit(safe, collect_quota, cfg, RUNNERS)
             hermes = pool.submit(safe, collect_hermes, cfg, AGY_RUNNERS)
-            results = merge(quota.result(), hermes.result())
+            cursor = pool.submit(safe, collect_cursor_cli, cfg, ("cursor",))
+            results = merge(quota.result(), hermes.result(), cursor.result())
     except Exception as exc:  # advisory only: whatever went wrong, say so and carry on
         low_pct, reserve_pct = 10.0, 25.0
         results = unknown(f"usage check failed: {type(exc).__name__}", RUNNERS)

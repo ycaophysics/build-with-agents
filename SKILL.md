@@ -2,11 +2,11 @@
 name: build-with-agents
 description: |
   Run an implementation build the owner's way: this session leads, bounded workers write the code
-  in a worktree (Claude subagents by default; Cursor, Antigravity agy (Opus, Gemini 4 Carbon,
-  Gemini 4 Hydrogen) and Codex when allowed, named by the owner, or when Claude is out), and Codex, Cursor
-  and agy Gemini 4 Carbon review each milestone read-only at the same time. It checks how much
-  allowance each runner has left and routes work around one that is nearly out. It runs from setup
-  to the final report without stopping to wait for the owner.
+  in a worktree (Claude subagents by default; Cursor's CLI (now the Grok CLI), Antigravity agy (Opus,
+  Gemini 4 Carbon, Hydrogen and Neon) and Codex when allowed, named by the owner, or when Claude is
+  out), and Codex, Cursor and agy Gemini 4 Carbon review each milestone read-only at the same time.
+  It checks how much allowance each runner has left and routes work around one that is nearly out.
+  It runs from setup to the final report without stopping to wait for the owner.
   Use when the owner says "build this", "implement this plan", "run the build", "start the build",
   "/build-with-agents <plan>", or pastes a plan or build prompt and asks for it to be implemented
   with subagents. Also resumes a stopped build: "/build-with-agents resume <build folder>".
@@ -35,12 +35,14 @@ the plan (and any notes). `<SKILL>` below means this skill's folder,
 3. **Only big problems are fixed during the build.** A big problem gets one repair and no second
    review round. Everything smaller goes on the follow-up list.
 4. **Never stop in between** (owner, 2026-11-10). The build runs from setup to the final report
-   without waiting for the owner; only his own "stop" or "wait" in this conversation pauses it.
-   Never open a question dialog: it holds the whole build until he answers. A question goes in a
-   message and in `status.md`, and the build goes on with your choice (section 6). Never end a turn
-   with nothing running in the background (a worker, a review, a test run): its notification is
-   what wakes you, and a turn that ends with nothing running stops the build until he types. The
-   final report is the only turn that ends with nothing running.
+   without waiting for the owner; only the owner's own "stop" or "wait" in this conversation pauses
+   it. Never open a question dialog: it holds the whole build until the owner answers. A question
+   goes in a message and in `status.md`, and the build goes on with your choice (section 6). Never
+   end a turn with nothing running in the background (a worker, a review, a test run): its
+   notification is what wakes you, and a turn that ends with nothing running stops the build until
+   the owner types. To wait for something later (a window that resets at 16:00), start a background
+   command that sleeps until then and runs `usage.py`. The final report is the only turn that ends
+   with nothing running.
 
 ## 0. Read the owner's message
 
@@ -48,11 +50,14 @@ the plan (and any notes). `<SKILL>` below means this skill's folder,
   If the plan is itself a build prompt with its own rules (reviewers, models, milestones), its
   explicit rules win and this skill fills in the rest. User instructions win over both. A stop or
   approval point in a plan becomes a message to the owner, and the build carries on (rule 4).
+- **Owner instructions for this build** ("use your own opus workers", "use more workers", "hard
+  work goes to agy carbon high", a reset that is coming) hold for this build only. Write each,
+  verbatim where short, under "Owner answers during the build" in `status.md`.
 - `resume <folder>`: go to **Resume** below.
-- If he asked only for a plan or a prompt, stop: this skill builds. Give him the prompt inline as
-  one pasteable block instead.
-- Owner decisions the plan leaves open: make a choice for each as section 6 says, tell him all of
-  them in one message, and start.
+- If the owner asked only for a plan or a prompt, stop: this skill builds. Give the prompt inline
+  as one pasteable block instead.
+- Owner decisions the plan leaves open: make a choice for each as section 6 says, send them all in
+  one message, and start.
 
 ## 1. The roster
 
@@ -61,37 +66,51 @@ the plan (and any notes). `<SKILL>` below means this skill's folder,
 | Lead | this Claude Code session | Opus 5.5 | |
 | Lead when Claude Code is out (see **When Codex is the lead**) | codex | `gpt-6.3-astra` | the owner |
 | Worker, hard and medium tasks | Claude subagent | Opus 5.5 (`claude-opus-5-5`): the repo's `opus-high` agent if `.claude/agents/opus-high.md` exists; else `general-purpose` with `model: "opus"`, `effort: "high"` | Agent tool |
-| Worker, a very difficult hard task still blocked after its follow-up (its step up; owner, 2026-12-02: "fable is only for very difficult tasks") | Claude subagent | Fable 5.2 (`claude-fable-5-2`): `general-purpose` with `model: "fable"`, `effort: "high"` | Agent tool |
+| Worker, a very difficult hard task: the step up of one still blocked after its follow-up (owner, 2026-12-02: "fable is only for very difficult tasks"), or a ready hard task that would otherwise wait for a runner (owner, 2026-12-10: "You can do the hard work with claude fable 5.2 as well. You don't have to wait."). It is a Claude worker: the `RESERVE` and `LOW` rules hold it back like any other | Claude subagent | Fable 5.2 (`claude-fable-5-2`): `general-purpose` with `model: "fable"`, `effort: "high"` | Agent tool |
 | Worker, easy tasks | Claude subagent | Sonnet 5.5 (`claude-sonnet-5-5`): `general-purpose` with `model: "sonnet"`, `effort: "high"` | Agent tool |
 | Worker, hard when Claude Code is out | agy | `claude-opus-5-5-high` (the same Opus 5.5, Antigravity plan) | `dispatch.sh` (outside workers must be allowed) |
-| Worker, hard second fallback; medium third fallback | cursor-agent | `claude-opus-5-5-high` (Opus 5.5 on Cursor's plan) | `dispatch.sh` (allowed) |
+| Worker, hard second fallback; medium third fallback | cursor-agent | `claude-opus-5-5-high` (Opus 5.5 on Cursor's allowance for API models) | `dispatch.sh` (allowed) |
 | Worker, hard third fallback; medium when Claude Code is out | agy | `gemini-4-carbon-medium` (high is too slow for work) | `dispatch.sh` (allowed) |
+| Worker, hard, first on the hard list when the owner names it, the usual list after it (owner, 2026-11-17: "Hard work goes to agy carbon high") | agy | `gemini-4-carbon-high` | `dispatch.sh` (allowed) |
 | Worker, hard fourth fallback | codex | `gpt-6.3-astra`, reasoning `xhigh` | `dispatch.sh` (allowed) |
 | Worker, medium second fallback; easy third fallback | codex | `gpt-6.2-sol`, reasoning `xhigh` | `dispatch.sh` (allowed) |
-| Worker, a hard task's step up when Claude Code is out | cursor-agent | `claude-fable-5-2-high` | `dispatch.sh` (allowed) |
-| Worker, easy when Claude Code is out | cursor-agent | `cursor-grok-4.6-high-fast` | `dispatch.sh` (allowed) |
+| Worker, a hard task's step up when Claude Code is out | cursor-agent | `claude-fable-5-2-high` (Cursor's allowance for API models) | `dispatch.sh` (allowed) |
+| Worker, easy when Claude Code is out | cursor-agent | `grok-4.7[context=256k,reasoning_effort=high,fast=true]` (Grok 4.7, high, fast) | `dispatch.sh` (allowed) |
 | Worker, easy second fallback | agy | `gemini-4-hydrogen-high` | `dispatch.sh` (allowed) |
-| Worker, easier and quicker tasks (owner, 2026-12-02) | agy | `gemini-4-neon-high` | `dispatch.sh` (allowed) |
+| Worker, easier and quicker tasks when outside workers are allowed (owner, 2026-12-02: "Easier quicker tasks can be deployed to gemini 4 neon high") | agy | `gemini-4-neon-high` | `dispatch.sh` (allowed) |
 | Worker, easy only, tried first when the owner turns local models on | ollama, lmstudio or lemonade (a local server, driven by codex, qwen or opencode: `LOCAL_HARNESS`) | the model the owner names: `OLLAMA_MODEL`, `LMSTUDIO_MODEL`, `LEMONADE_MODEL` | `dispatch.sh` (allowed) |
 | Reviewer | codex | `gpt-6.2-sol`, reasoning `xhigh`, read-only. **Never astra.** | `review.sh` |
-| Reviewer | cursor-agent | `grok-4.7-xhigh`, plan mode (read-only) | `review.sh` |
+| Reviewer | cursor-agent | `grok-4.7[context=256k,reasoning_effort=xhigh,fast=false]` (Grok 4.7, extra high), plan mode, no shell | `review.sh` |
 | Reviewer | agy | `gemini-4-carbon-high`, behind a read-only guard. **Never Argon** (Carbon is better: owner, 2026-11-10). | `review.sh` |
-| Reviewer when Codex is rate-limited or `LOW` | Claude subagent | Fable 5.2 (`claude-fable-5-2`): `general-purpose` with `model: "fable"`, `effort: "high"`, told to read the milestone's review brief and change nothing; its final message is the report (owner, 2026-11-24) | Agent tool |
+| Reviewer in Codex's seat when Codex is out (owner, 2026-11-24: "Review with Fable subagent if Codex is out"; section 5) | Claude subagent; `claude -p` for a lead without the Agent tool | Fable 5.2 (`claude-fable-5-2`), effort high, told to change nothing: `general-purpose` with `model: "fable"`, or `review.sh`'s `fable` (plan mode, Read, Grep and Glob only) | Agent tool, or `review.sh` (`fable`) |
 
-The model IDs also live in `<SKILL>/bin/roster.sh`; change both in the same edit. Never pick a
-model outside this table, never fall back to `auto`, never swap a reviewer's model because it is
-down (the one exception: Codex's review seat goes to Fable when Codex is out, owner 2026-11-24). If a task looks too big for its tier, move it up a tier. "Never astra" is a reviewer rule:
-Astra is a hard task's last fallback and the model when Codex leads. No fallback list holds two
-models that draw on the same `usage.py` line (see **Allowance**), because a rate-limited or `LOW`
-line is marked down as a whole. agy has two lines, so agy Opus and agy Carbon can share the hard
-list; Cursor and Codex have one line each, so each appears once per list.
+The model IDs also live in `<SKILL>/bin/roster.sh`; change both in the same edit. A Grok
+configuration is one argument, and it has to be quoted: the brackets are part of the id. Never pick
+a model outside this table, never fall back to `auto`, never swap a reviewer's model because it is
+down (the one exception: Codex's seat goes to Fable). If a task looks too big for its tier, move
+it up a tier. "Never astra" is a reviewer rule: Astra is a hard task's last fallback and the model
+when Codex leads. No fallback list holds two models that draw on the same `usage.py` line (see
+**Allowance**), because a rate-limited or `LOW` line is marked down as a whole. agy has two lines,
+so agy Opus and agy Carbon can share the hard list; Cursor and Codex appear once per list.
+Cursor's Opus and Fable bill a monthly allowance for API models that is apart from Grok's: on
+2026-12-16 both were out until the cycle ended while Grok answered. A rate limit on one of them
+marks down only Cursor's Opus and Fable; Cursor Grok and the Cursor reviewer keep running.
 
 Where things are: on Windows, `cursor-agent` is `%LOCALAPPDATA%\cursor-agent\cursor-agent.cmd`
 and `agy` is `%LOCALAPPDATA%\agy\bin\agy.exe`, and neither is on Git Bash's PATH. On macOS and
 Linux both are on PATH, or in `~/.local/bin`. The `CURSOR_AGENT` and `AGY` environment variables
 override either. The scripts run in Git Bash on Windows and in any bash 3.2 or later elsewhere,
 macOS's own included. Only the owner logs a runner in (`codex login`, `cursor-agent login`, opening
-`agy` once); never handle his credentials.
+`agy` once); never handle the owner's credentials.
+
+**Cursor's CLI is the Grok CLI** since 2026-12-05: `cursor-agent.cmd` starts
+`~/.grok/bin/agent-host.exe`, and `cursor-agent --version` prints `grok <version> ... [unified]`.
+It ignores the old `--mode` and `--force`, refuses an `--add-dir` folder it has not been told to
+trust, and a headless run cannot approve a shell command or a read outside its workspace: it
+waits, then ends with no report. The scripts handle all of this (review.sh copies the review
+packet into the checkout, removes the reviewer's shell, subagent and web tools and uses plan mode;
+dispatch.sh trusts the build folder with no model call and passes `--always-approve`). Run Cursor
+only through them.
 
 **Outside workers need the owner's permission.** cursor-agent, agy, codex and `claude -p` editing
 files unattended are refused by Claude Code's auto mode ("Create Unsafe Agents") unless the owner
@@ -108,8 +127,7 @@ for each server (`OLLAMA_MODEL`, `LMSTUDIO_MODEL`, `LEMONADE_MODEL`); a server w
 used, and you never pick one. Server addresses default to `OLLAMA_URL`, `LMSTUDIO_URL` and
 `LEMONADE_URL` in `roster.sh`. `LOCAL_HARNESS` (`codex`, the default, `qwen` for Qwen Code, or
 `opencode` for OpenCode) is the program that drives every local model; that too is the owner's
-setting, never yours. They go
-through `dispatch.sh`, so the permission rule above applies.
+setting, never yours. They go through `dispatch.sh`, so the permission rule above applies.
 - **Easy tasks only**, never medium or hard, and never a review or a repair of a review finding.
   `dispatch.sh` refuses a brief without a `Tier: easy` line.
 - **First on the easy list** when on: the first of ollama, lmstudio, lemonade that preflight shows
@@ -126,10 +144,10 @@ every outside call has a deadline), only reads, writes nothing, and never stops 
 
 | Line | Governs |
 |---|---|
-| `claude` | the lead and every Claude subagent |
+| `claude` | the lead and every Claude subagent, the Fable seat included |
 | `codex` | the Codex reviewer and Codex as a worker |
-| `cursor` | the Cursor reviewer and every Cursor worker |
-| `agy-gemini` | agy Carbon (worker and reviewer) and agy Gemini 4 Hydrogen |
+| `cursor` | Cursor's monthly plan: the Cursor reviewer and Cursor Grok. Not Cursor's Opus and Fable (above) |
+| `agy-gemini` | agy Carbon (worker and reviewer), Gemini 4 Hydrogen and Gemini 4 Neon |
 | `agy-claude` | agy Opus |
 
 A line is `LOW` when any window has 10% or less left, `RESERVE` when one has 25% or less and none is
@@ -137,8 +155,8 @@ A line is `LOW` when any window has 10% or less left, `RESERVE` when one has 25%
 the output ends with `LOW:`, `RESERVE:` and `UNKNOWN:` lists.
 It reads `quota-cli` for every runner, agy included (`install.sh` installs it). Hermes (`hermes
 usage`) is optional: when it is installed, it fills in agy's lines if quota-cli cannot read them.
-On macOS the `cursor` line is `unknown`, because cursor-agent keeps its login in the Keychain
-there. The settings and their overrides are described at the top of `usage.py` and go in
+quota-cli cannot find the Grok CLI's login, so the `cursor` line comes from `cursor-agent usage
+--json`. The settings and their overrides are described at the top of `usage.py` and go in
 `<SKILL>/local.env`, which git ignores.
 
 - **When to run it**: at setup after the preflight, before each milestone review, after any
@@ -154,9 +172,22 @@ there. The settings and their overrides are described at the top of `usage.py` a
   if it were `LOW`. On `claude` at `RESERVE`, Claude workers run one at a time, never in parallel;
   when outside workers are allowed, the other ready tasks go to their tier's outside runners.
   `agy-claude` carries no other seat, so `RESERVE` there changes nothing.
-- **Reviewers** always run, as before. Write a `LOW` or `RESERVE` reviewer's line next to its
-  review in `status.md`, so a failure there explains itself.
+- **Spend what would expire.** The owner corrected two leads that held Claude workers back before
+  a reset: on 2026-11-13, with 8% of the week left ("Your opus model still has lots to use until it
+  refresh this morning at 7am"), and on 2026-12-10, at `RESERVE` ("Use more workers. I have a full
+  reset expiring at 4pm today."). So when `claude` is `LOW` or `RESERVE` only because of its week
+  window, and that window resets within 8 hours, it holds no Claude worker back: run up to eight.
+  The owner saying a reset is coming is enough. The 5-hour window still counts, because running it
+  out stops the lead too (owner, 2026-11-26: "be aware of running out of 5 hour limit").
+- **Never wait when another seat can take the task.** Reroute at once; a hard task that would wait
+  goes to a Fable subagent, when `claude` can still run a worker (the roster).
+- **Reviewers** always run, a `LOW` one included; only a Codex that is out gives its seat to Fable
+  (section 5). Write a `LOW` or `RESERVE` reviewer's line next to its review in `status.md`, so a
+  failure there explains itself.
 - **`unknown` changes nothing.** Only `LOW` and `RESERVE` move work.
+- **What usage.py cannot see**: Cursor's Opus and Fable (`preflight.sh --live` checks them), and
+  agy's AI credits, which can run out while its windows show room ("AI credits balance is too
+  low"; `dispatch.sh` reports it as `RATELIMITED`).
 
 ## 2. Setup (you, in order; record each in `status.md`)
 
@@ -164,28 +195,47 @@ there. The settings and their overrides are described at the top of `usage.py` a
 branch (`main` or `master`, whichever exists).
 
 1. **Resume check.** If the build folder already has a `status.md`, go to **Resume**.
-2. **Nothing else is building here.** In the main checkout: `git status`, `git log <base> -5`,
+2. **Where the build runs.** On a remote or cluster machine, run `hostname` first. A name that
+   starts with `login` is a shared login node (the owner's rule, 2026-12-08, after a NERSC account
+   was suspended for agents run there): on it, only read and edit files, use git, submit and watch
+   jobs (`sbatch`, `squeue`, `sacct`, `scancel`), and run short single-process commands. No
+   workers, no reviewers, no parallel pools, no `pytest -n auto`: that work goes into an `sbatch`
+   job or a `salloc` session. If you are unsure, say so in a message and do only that light work
+   meanwhile. This overrides every other step here. GPU checks from the owner's Windows PC go
+   through `<target> gpu-up`, `gpu-exec` and `gpu-down` (the `hpc-gpu-access` skill).
+3. **Nothing else is building here.** In the main checkout: `git status`, `git log <base> -5`,
    `git worktree list`, and the running python, node, codex, cursor-agent, agy and claude
    processes with their command lines (`ps -Ao pid,command` on macOS and Linux). If another
    process is editing this repo now, write it in `status.md`, tell the owner in one line, and carry
    on: the build works only in its own worktree.
    The owner's own running app and scheduled jobs are expected (see **Repo notes**).
-3. **Worktree and branch.** Never build in the main checkout. From the main checkout:
-   `git worktree add ../<repo-short>-wt-<slug> -b <branch> <base>`. Record the base commit.
-4. **Build folder**: `~/.claude/plans/<slug>-build/` with `logs/`, `reviews/`,
+4. **Worktree and branch.** Never build in the main checkout. From the main checkout:
+   `git worktree add ../<repo-short>-wt-<slug> -b <branch> <base>`. Record the base commit. A repo
+   on a drive that keeps no file owners (exFAT, such as D: on the owner's PC) makes git refuse it
+   as "dubious ownership": the scripts handle that themselves; your own git commands there use
+   `git -c safe.directory='*'`, and the brief's tool notes tell workers the same. Never write it
+   into a git config file.
+5. **Build folder**: `~/.claude/plans/<slug>-build/` with `logs/`, `reviews/`,
    `briefs/`, `reports/`. Copy the plan in as `plan.md` so reviewers read the same text you do.
-5. **Tools in the worktree** (see **Repo notes**): which interpreter, `npm ci`, links. When the
+6. **Tools in the worktree** (see **Repo notes**): which interpreter, `npm ci`, links. When the
    repo's tests run with pytest, make sure pytest-xdist is installed in the interpreter the
    worktree uses (`<python> -m pip install pytest-xdist` when it is missing; the owner's rule is
    that a suite never runs serially) and record that you installed it.
-6. **Runners**: `bash <SKILL>/bin/preflight.sh --live`. One line per runner. A logged-out or
+7. **Runners**: `bash <SKILL>/bin/preflight.sh --live`. One line per runner. A logged-out or
    missing runner does not stop the build: mark it down in `status.md`, tell the owner it needs
-   his login, and route around it. Then run `usage.py` (see **Allowance**).
-7. **Status file** from `<SKILL>/templates/status.md`; copy into it what you noted in steps 2 to 6.
-8. **Baseline**: run the repo's checks once on the untouched worktree, pytest with `-n auto`. The
+   their login, and route around it. A `WORKER MODEL OUT` model is skipped on its tier's list
+   until its cycle ends. An `agy's copy ... OUT OF DATE` line goes to the owner in one line
+   (`install.sh` refreshes it). Then run `usage.py` (see **Allowance**).
+8. **Status file** from `<SKILL>/templates/status.md`; copy into it what you noted in steps 3 to 7.
+9. **Baseline**: run the repo's checks once on the untouched worktree, pytest with `-n auto`. The
    commands that ran here are the ones every brief names. If something already fails,
    record it in `status.md` as failing before the build, tell the owner in one line, and carry on;
    it is not yours to fix and does not count against the build.
+10. **Brief values**: write `<build>/briefs/_build.md` once, one `## NAME` section each:
+    `WORKTREE`, `BRANCH`, `MAIN_CHECKOUT`, `PYTHON` (`none` when the repo has no Python),
+    `TOOL_NOTES` (the commands from step 9 and the repo notes' tool rules, as `- ` lines) and
+    `DATA_RULES` (the repo notes' data rules, as `- ` lines, or `none` when there are none).
+    `brief.py` fills every brief from it (section 4).
 
 ## 3. Cut the plan into milestones and tasks
 
@@ -195,19 +245,35 @@ branch (`main` or `master`, whichever exists).
   verification commands, what it waits on (the tasks whose code it needs), and a tier:
   - **hard**: money, orders, broker or account paths, state machines, concurrency, migrations,
     anything where a mistake loses money or data. Claude subagent on Opus 5.5 (outside: agy Opus,
-    then Cursor Opus, then agy Carbon medium, then codex Astra). Its step up, when it stays
-    blocked, is Fable 5.2 (section 4). Never a fast or easy-tier model.
+    then Cursor Opus, then agy Carbon medium, then codex Astra). When the owner names agy Carbon
+    high for hard work, it goes first and this list follows it. Its step up, when it stays blocked,
+    is Fable 5.2 (section 4). A ready hard task whose Opus and outside runners are all rate
+    limited, `LOW` or busy goes to a Fable subagent rather than wait, as long as `claude` can still
+    run a worker: Fable counts as a Claude worker under the `RESERVE` and `LOW` rules. Never a fast
+    or easy-tier model.
   - **medium**: plumbing with real edge cases, tests that need thought, screens. Claude subagent
     on Opus 5.5 (outside: agy Carbon medium, then codex Sol, then Cursor Opus).
   - **easy**: mechanical and fully specified (copy edits from given text, renames, a constant, a
     test from a given table). Claude subagent on Sonnet 5.5 at high effort (outside, only when
-    Claude is out: Cursor grok, then agy Gemini 4 Hydrogen, then codex Sol). When the owner has
-    turned local models on, a local model is tried first (section 1, **Local models**).
+    Claude is out: Cursor Grok 4.7 high fast, then agy Gemini 4 Hydrogen, then codex Sol). When the
+    owner has turned local models on, a local model is tried first (section 1, **Local models**).
+    A quick, easy job (the quick repair of a BIG finding, a rename, a copy edit) may go to agy Neon
+    high instead whenever outside workers are allowed, Claude up or not: the owner's choice for
+    "easier quicker tasks" (2026-12-02). Fable never takes such work.
 - **Parallel**: mark a task parallel when no other task in its group edits any of its files and
   none of them waits on another. Disjoint files are the rule, not a guess: name every file each
-  task may touch. A shared file (a router, an index, a lockfile, a migration list) makes the tasks
-  that touch it run one after the other; pull the shared edit into its own small task when that
-  frees the rest.
+  task may touch, as a path regex for `task.sh merge`. A shared file (a router, an index, a
+  lockfile, a migration list) makes the tasks that touch it run one after the other; pull the
+  shared edit into its own small task when that frees the rest.
+  - **A list every task adds to** (a registry, a list of limits, an index): no task in the batch
+    edits it. Each report gives its line, and you add them all in one commit after the batch.
+    Hand-resolved cherry-pick conflicts came from such lists (2026-12-10).
+  - **Ports**: when a task's checks start a server or a browser, its brief names ports of its own,
+    away from the owner's running app and from the other tasks.
+  - **Memory**: eight workers each running a whole suite left 0.2 GB of 112 GB free (2026-12-10),
+    and tests failed only under that load. In a batch, each brief names only the tests its task
+    touches, capped with `-n auto --maxprocesses=<N>` (N about the machine's cores divided by the
+    workers in the batch); you run the whole suite once after the batch.
 - Write the milestones and tasks into `status.md` before the first dispatch. Smallest build that
   meets the plan: no extra features, refactors or extra review rounds.
 
@@ -215,53 +281,77 @@ branch (`main` or `master`, whichever exists).
 
 - **Claim the row first**: mark it `running <time> <runner>` in `status.md`, then dispatch. A row
   left at `todo` while a worker was editing is how the same task gets run twice.
-- **Brief**: write `<build>/briefs/<task>.md` = `<SKILL>/templates/worker-rules.md` with its
-  angle brackets filled in, plus the task section, including its `Tier:` line. Workers read the
+- **Brief**: write the task to `<build>/briefs/<task>.task.md` (a `Summary:` line, a `Tier:` line,
+  then the task section), then run `python3 -I <SKILL>/bin/brief.py <build> <task>` (`python` on
+  Windows; add `--worktree <path> --branch <name>` for a parallel task in its own worktree). It
+  writes `<build>/briefs/<task>.md` from `<SKILL>/templates/worker-rules.md` and `_build.md`, and
+  refuses (exit 2) a brief with any value missing or any `<PLACEHOLDER>` left. Workers read the
   brief from disk.
 - **Claude worker**: Agent tool, prompt "Read `<brief>` and follow it exactly. Your final message
-  is your report." Name the tier's model and effort from the roster on the call: Opus for hard and
-  medium, `model: "sonnet"` and `effort: "high"` for easy, `model: "fable"` and `effort: "high"`
-  for a hard task's step up. Let it run in the background and wait for its notification.
+  is your report." Name the tier's model and effort from the roster on every call (never let a
+  worker inherit this session's model): Opus for hard and medium, `model: "sonnet"` and
+  `effort: "high"` for easy, `model: "fable"` and `effort: "high"` for a hard task's step up. Let
+  it run in the background and wait for its notification.
 - **Outside worker** (only when allowed):
   `bash <SKILL>/bin/dispatch.sh <task> <runner> <model> <brief> <worktree> <build>`, runner one of
-  `claude`, `agy`, `cursor`, `codex`, or a local `ollama`, `lmstudio`, `lemonade`.
-  It prints one line: `PASS`, `VERIFYFAIL`, `NOVERDICT`, `FAIL`, `EMPTY`, `RATELIMITED` (exit
-  86) or `TIMEOUT` (exit 87). Read `<build>/reports/<task>.md`, not the log; on a failure read only
-  `tail -c 2000` of the log, never `tail -n`. It refuses to start (exit 2) a model that is not
-  that runner's worker model in `roster.sh` (`NOTINROSTER`, listing the allowed ones: correct the
-  call, never the roster) or a runner that is not installed (`NORUNNER`: mark it down and take the
-  next entry on the list). A local runner also refuses while local models are off (`LOCALOFF`),
-  for a brief that is not `Tier: easy` (`NOTEASY`), or while its server runs another task
-  (`LOCALBUSY`); each means the task goes to its usual list.
-- **Rate limited, or `LOW` in the latest `usage.py` run**: reroute the same task to the next entry
-  on its tier's list at once; do not wait. Mark that allowance line down in `status.md` with the
-  time (for agy, `agy-claude` or `agy-gemini`, whichever the model draws on), run
-  `usage.py` to see when its window resets, and look at it again then (after 30 minutes if that is
-  `unknown`).
+  `claude`, `agy`, `cursor`, `codex`, or a local `ollama`, `lmstudio`, `lemonade`. Its deadline
+  comes from the brief's tier: hard 90 minutes, medium 60, easy 40 (the owner's numbers,
+  2026-12-02). It prints one line: `PASS`, `VERIFYFAIL`, `NOVERDICT`, `FAIL`, `EMPTY`,
+  `RATELIMITED` or `LOGGEDOUT` (exit 86), or `TIMEOUT` (exit 87). An agy worker still running
+  three minutes after its report, verdict and log all stopped changing is stopped, and its line
+  says so (agy sat idle after finishing; no other runner has). Read
+  `<build>/reports/<task>.md`, not the log; on a failure read only `tail -c 2000` of the log, never
+  `tail -n`. It refuses to start (exit 2) a model that is not that runner's worker model in
+  `roster.sh` (`NOTINROSTER`, listing the allowed ones: correct the call, never the roster) or a
+  runner that is not installed (`NORUNNER`: mark it down and take the next entry on the list). A
+  local runner also refuses while local models are off (`LOCALOFF`), for a brief that is not
+  `Tier: easy` (`NOTEASY`), or while its server runs another task (`LOCALBUSY`); each means the
+  task goes to its usual list.
+- **Rate limited, logged out, or `LOW` in the latest `usage.py` run**: reroute the same task to
+  the next entry on its tier's list at once; do not wait. Mark that allowance line down in
+  `status.md` with the time (for agy, `agy-claude` or `agy-gemini`, whichever the model draws on;
+  for Cursor's Opus or Fable, only those two), run `usage.py` to see when its window resets, and
+  look at it again then (after 30 minutes if that is `unknown`). `LOGGEDOUT` also goes to the
+  owner in one line: it needs their login.
+- **Work finished before the runner did.** A `TIMEOUT` whose line says a report and a PASS verdict
+  were written, or a `FAIL` whose line says the verdict is `PASS` and the report is written, often
+  comes from a worker that finished and then hung or ran out of allowance. Check that work as you
+  would a `PASS`; if it holds up, keep it, mark the task done, and credit the worker's model in
+  `status.md` and its commits.
 - **One code-changing worker at a time** in the build worktree: workers share its files and its
   git index. Run workers in parallel only for tasks marked parallel in section 3, **at most eight
-  at once**, each in its own worktree that you make from the build branch head
-  (`git -C <worktree> worktree add <repos folder>/<repo-short>-wt-<slug>-<task> -b <task-branch> HEAD`;
-  record that `HEAD` as the task's start), with its tools set up as in setup step 5. Its brief
-  names that worktree and branch, not the build worktree's, and its row in `status.md` names the
-  worktree too, so a resume can find it. (The Agent tool's own worktree option starts from the
-  main checkout's HEAD, not the build branch.)
+  at once**, each in its own worktree from the build branch head:
+  `bash <SKILL>/bin/task.sh start <build worktree> <repos folder>/<repo-short>-wt-<slug>-<task> <task-branch>`
+  prints the commit it started from; record it as the task's start. Set up the task worktree's
+  tools as in setup step 6. Its brief (`brief.py --worktree --branch`) names that worktree and
+  branch, not the build worktree's, and its row in `status.md` names the worktree and its start,
+  so a resume can find them. (The Agent tool's own worktree option starts from the main checkout's
+  HEAD, not the build branch.)
   - **How many**: one per ready parallel task, up to eight; fewer when fewer are ready. Never split
     a task just to fill seats. After a `RATELIMITED` line or a `LOW` run, start no new worker on
-    that allowance line until it is `ok` again. If the Agent tool refuses a start because too many
-    subagents are running, leave the row `todo` and start it when a worker finishes.
-  - **Bring each back** one at a time, in the order they finish. First
-    `git -C <task worktree> diff --name-only <start>..<task-branch>`: a task that changed a file it
-    does not own is not merged until you have checked that no other running task owns that file.
-    Then `git -C <worktree> cherry-pick <start>..<task-branch>` and remove its worktree. If the
-    cherry-pick stops on a conflict, run `git -C <worktree> cherry-pick --abort` so the build
-    worktree is not left in the middle of one, record that task as not merged in `status.md`, and
-    carry on; it may be dispatched once more from the new head.
-  - **After a batch is back**, run the repo's checks once in the build worktree before starting any
-    task that depends on the batch: tasks with disjoint files can still break each other.
+    that allowance line until it is `ok` again (but see **Spend what would expire**). If the Agent
+    tool refuses a start because too many subagents are running, leave the row `todo` and start it
+    when a worker finishes.
+  - **Bring each back** one at a time, in the order they finish:
+    `bash <SKILL>/bin/task.sh merge <build worktree> <task worktree> <task-branch> <start> '<owned paths regex>'`.
+    It merges and removes nothing when the folder is not a task worktree (`NOTATASK`: the build
+    worktree, the main checkout, or another repository), the task worktree is not on its task
+    branch (`WRONGBRANCH`: its commits would be lost), `<start>` is not where the task began
+    (`BADSTART`: give the commit `task.sh start` printed), the task worktree has uncommitted files
+    (`UNCOMMITTED`), the build worktree is not clean (`NOTCLEAN`), or the task changed a file
+    outside its paths (`OUTSIDE`, listing them: check that no other running task owns them, then
+    run it again with a regex that includes them). Otherwise it cherry-picks the task's commits
+    onto the build branch, removes the task worktree and branch, and confirms the folder is gone.
+    On a conflict it aborts the
+    cherry-pick (`CONFLICT`, exit 4), so the build worktree is never left in the middle of one:
+    record the task as not merged in `status.md`; it may be dispatched once more from the new head.
+  - **After a batch is back**, run the repo's checks once in the build worktree, the whole suite
+    included, before starting any task that depends on the batch: tasks with disjoint files can
+    still break each other.
 - **Check every claim yourself** after each worker: `git -C <worktree> log` and `show --stat` for
   its commits, rerun the tests it says passed, and confirm the main checkout is still clean and
-  `<base>` has not moved. A worker exiting cleanly proves nothing.
+  `<base>` has not moved. A worker exiting cleanly proves nothing. A report whose STATUS says DONE
+  while its OPEN ITEMS list work the task asked for is PARTIAL.
 - **PARTIAL or BLOCKED**: one follow-up dispatch that names the gap. Still blocked: move the task
   up a tier once. A hard task moves up to Fable 5.2: a Claude subagent, or Cursor
   `claude-fable-5-2-high` when Claude is rate limited or `LOW`; if neither can run, go to section 6
@@ -278,31 +368,46 @@ branch (`main` or `master`, whichever exists).
    You may keep working in the build worktree meanwhile, on work that does not depend on this
    review.
 3. **Packet** in `<build>/reviews/`: `m<N>.diff` (`git diff <last pin or base>..<pin>`; the last
-   milestone also gets `full.diff` from the base), `m<N>-commits.txt` (`git log --oneline`), and
-   `m<N>-brief.md` from `<SKILL>/templates/review-brief.md` with every angle bracket filled in.
+   milestone also gets `m<N>-full.diff` from the base), `m<N>-commits.txt` (`git log --oneline`),
+   and `m<N>-brief.md` from `<SKILL>/templates/review-brief.md` with every angle bracket filled in.
    Its reading order names the files that carry money, records or state first: a reviewer that
-   reads everything runs out of time before it writes (a Carbon review did, 2026-11-10).
-4. **Run** `usage.py` first and write each reviewer's line in `status.md` (a `LOW` reviewer still
-   runs). Then `bash <SKILL>/bin/review.sh m<N> <review checkout> <build>` in the background; it runs
-   Codex, Cursor and agy Carbon at the same time (usually 10 to 25 minutes; Carbon high is slow,
-   so it is stopped at 90 minutes, the others at 45) and prints one line each. Name
-   reviewers after the build folder to run only some (for example `... <build> carbon` when the
-   owner asks for a Carbon review alone). Read only `<build>/reviews/m<N>-<reviewer>.md`. If the
-   plan names another reviewer (for example a Claude Opus 5.5 `xhigh` review), run it too, in a
-   fresh subagent told to review only.
+   reads everything runs out of time before it writes (a Carbon review did, 2026-11-10). The
+   repairs of the last milestone's BIG findings are part of this packet and named in its brief, so
+   they are reviewed here. Every file the brief names is in `<build>/reviews/`, or is `plan.md` or
+   `status.md`: review.sh copies the brief and each file it names (never a reviewer's report) into
+   the Cursor reviewer's checkout, and Cursor can read nothing else.
+4. **Run** `usage.py` first and write each reviewer's line in `status.md`. Then, in the
+   background, `bash <SKILL>/bin/review.sh m<N> <review checkout> <build>`: it runs Codex, Cursor
+   and agy Carbon at the same time and prints one line each when all are done. Every reviewer runs
+   when `LOW`, Codex included: in one build Codex finished its review with 10% of its week left
+   (2026-11-27). **When Codex is out** (a window at 0% left, or its review line says `RATELIMITED`
+   or `LOGGEDOUT`), its seat goes to Fable (owner, 2026-11-24: "Review with Fable subagent if Codex
+   is out"): a Fable subagent (Agent tool, `model: "fable"`, `effort: "high"`, told to read
+   `m<N>-brief.md` and change nothing), whose final message you save as
+   `<build>/reviews/m<N>-fable.md`; a lead without the Agent tool runs
+   `review.sh m<N> <review checkout> <build> fable` instead. Fable draws on `claude`: if that is
+   out too, the seat stays empty (step 8). A review usually takes 10 to 30 minutes; Carbon is
+   stopped at 90 minutes, the others at 45. Name reviewers after the build folder to run only some
+   (for example `... <build> carbon` when the owner asks for a Carbon review alone). Read only
+   `<build>/reviews/m<N>-<reviewer>.md`. If the plan names another reviewer (for example a Claude
+   Opus 5.5 `xhigh` review), run it too, in a fresh subagent told to review only.
 5. **Check every finding against the code yourself.** Reviewers are wrong sometimes; say which
    findings held up.
 6. **BIG** = money moving wrongly, data lost or written where it must not be, a false or
    misleading sentence on a screen, a security hole, failing tests or build, a screen that visibly
    misses its approved design, or the change not doing what the plan says. Each BIG that holds up
    gets one repair task; rerun its tests; record the repair commit against the finding. No second
-   review round.
+   review round: the repair is reviewed with the next milestone's packet. The last milestone's
+   repairs you check yourself (their diff and tests), and the final report lists them.
 7. **SMALL** findings that hold up go on the follow-up list in `status.md`.
 8. **A reviewer that cannot run** (logged out, rate limited, timed out, empty): go on with the
-   others and write down what it did not read. Never write a review in its place and never swap in
-   another model.
+   others and write down what it did not read; `LOGGEDOUT` also goes to the owner in one line.
+   Codex out during the run: its seat goes to Fable now (step 4). A reviewer that failed at startup
+   or on a connection error, not a timeout, may run once more
+   (`review.sh m<N> <review checkout> <build> <that reviewer>`), as leads did by hand. Never write
+   a review in its place and never swap in another model, except Codex's seat (step 4).
 9. **Remove the review checkout**: `git -C <worktree> worktree remove --force <review checkout>`
-   (`--force` because agy's guard leaves an untracked `.agents/hooks.json` in it).
+   (`--force` because agy's guard and Cursor's packet copy leave untracked files in it).
 10. **Tell the owner in three lines**: what now works, a screenshot or before/after when the
     milestone is visible, and what comes next. Start the next milestone's work in the same turn;
     never wait for a reply.
@@ -316,8 +421,8 @@ Nothing here pauses the build (rule 4). Each goes into `status.md` and the final
   otherwise the one easiest to undo. Where money, records or credentials are involved, choose the
   option that does less and stays safe: leave a step out rather than guess how it moves money.
   Write it under "Lead's choices" in `status.md` and say "lead's choice" in its commit message.
-  Tell the owner in plain English: what you saw, what you chose, and the other options. If he
-  answers differently, his answer becomes a task.
+  Tell the owner in plain English: what you saw, what you chose, and the other options. If the
+  owner answers differently, that answer becomes a task.
 - **A big problem whose repair failed, or a task still blocked after its tier move.** Keep the
   branch's tests passing (undo a failed attempt with `git revert`, never `reset`), carry on with
   everything that does not need it, and report NOT READY with the evidence.
@@ -326,7 +431,7 @@ Nothing here pauses the build (rule 4). Each goes into `status.md` and the final
   recorded as not done.
 - **Push, merge, deploy, a pull request, real money, real credentials.** None of these happens
   during the build without the owner's word, and none of them is a reason to stop: the final report
-  names them as the next step he can take.
+  names them as the next step the owner can take.
 
 ## 7. Rules for the whole build
 
@@ -334,10 +439,12 @@ Nothing here pauses the build (rule 4). Each goes into `status.md` and the final
   ends with a `Co-Authored-By:` line naming the model that actually did that work.
 - Never push, merge, rebase onto `<base>`, open a PR or deploy unless the owner says so.
 - Tests run with the command the repo's `CLAUDE.md` and `AGENTS.md` name; that command wins. When
-  it is pytest, add `-n auto` (setup step 5 installed pytest-xdist). A suite never runs serially:
+  it is pytest, add `-n auto` (setup step 6 installed pytest-xdist). A suite never runs serially:
   if `-n auto` still fails at the baseline (for example the repo's config turns xdist off), that
   is a lead's choice (section 6), told to the owner, and the baseline's command is then the
-  build's. Workers run the commands their brief names and never drop `-n` on their own.
+  build's. `--maxprocesses=<N>` next to `-n auto` caps the workers when memory or a virus scanner
+  needs it, and is still parallel. Workers run the commands their brief names and never drop `-n`
+  on their own.
 - Owner-facing words are plain English: what a person sees and can do. No "gate", no invented
   shorthand, no internal codes on screen.
 - Docs are edited in place; obsolete text is deleted, not corrected below.
@@ -354,24 +461,24 @@ First, in this order (the owner's rule for every worktree):
 - Look in the build worktree for uncommitted files, then remove the worktree, and confirm with
   `git worktree list` that it is gone and that its folder is gone from disk (`git worktree remove`
   can leave `node_modules` behind).
-- Switch the main checkout to the build branch, so he can run the work from the folder he already
-  uses. If the main checkout has uncommitted work, leave it where it is and say so. A clean tree is
-  not enough: if a python, node, codex, cursor-agent, agy or claude process has a command line that
-  names the main checkout, also leave it on its current branch and say so.
+- Switch the main checkout to the build branch, so the owner can run the work from the folder they
+  already use. If the main checkout has uncommitted work, leave it where it is and say so. A clean
+  tree is not enough: if a python, node, codex, cursor-agent, agy or claude process has a command
+  line that names the main checkout, also leave it on its current branch and say so.
 
 Then the report:
 
-1. What now works, as he would see it, with screenshots for screen changes.
-2. Every lead's choice, with the other options, for him to confirm or reverse.
+1. What now works, as the owner would see it, with screenshots for screen changes.
+2. Every lead's choice, with the other options, for the owner to confirm or reverse.
 3. The branch, its head, the commit list, that nothing was merged or pushed, and whether the main
    checkout is now on the branch (or why not).
 4. Test results you ran yourself at the end (commands, counts, exit codes).
 5. Each milestone review: the pin, each reviewer's verdict, each big problem and its repair commit,
    and what any missing reviewer did not read.
 6. Allowance left on each runner at the start and at the end (the first and last `usage.py` runs),
-   so he sees what the build cost, and any runner that was `LOW` and what moved off it.
+   so the owner sees what the build cost, and any runner that was `LOW` and what moved off it.
 7. What was not done and why, and the follow-up list (already committed in `TODOS.md`).
-8. READY or NOT READY, and the one next step he can take (for example "say merge").
+8. READY or NOT READY, and the one next step the owner can take (for example "say merge").
 
 ## Resume
 
@@ -400,29 +507,48 @@ starts one with this skill. A lead without Claude Code's Agent tool sends every 
 `claude claude-opus-5-5` (on `RATELIMITED`: `agy claude-opus-5-5-high`, then
 `cursor claude-opus-5-5-high`, then `agy gemini-4-carbon-medium`, then `codex gpt-6.3-astra`; a
 hard task's step up goes to `claude claude-fable-5-2`, or `cursor claude-fable-5-2-high` on
-`RATELIMITED`, and to section 6 if neither runs), medium to `claude claude-opus-5-5` first (on
-`RATELIMITED`: `agy gemini-4-carbon-medium`, then `codex gpt-6.2-sol`, then
-`cursor claude-opus-5-5-high`), easy to `claude claude-sonnet-5-5` (on `RATELIMITED`:
-`cursor cursor-grok-4.6-high-fast`, then `agy gemini-4-hydrogen-high`, then `codex gpt-6.2-sol`),
-with a local model first when the owner has turned them on (section 1, **Local models**).
-A `LOW` line from `usage.py` counts as `RATELIMITED` in every chain here, and so does a `RESERVE`
-line that carries a reviewer or this lead (`codex`, `cursor`, `agy-gemini`) while a milestone
-review is still to come. Reviews still run through
-`review.sh`. Codex is a one-shot process: a question printed to the screen
-reaches nobody, so it follows rule 4 and section 6 the same way (a lead's choice in `status.md`)
-and stops only at the final report.
+`RATELIMITED`, and to section 6 if neither runs; a ready hard task that would wait goes to
+`claude claude-fable-5-2`; `agy gemini-4-carbon-high` goes first when the owner names it), medium
+to `claude claude-opus-5-5` first (on `RATELIMITED`: `agy gemini-4-carbon-medium`, then
+`codex gpt-6.2-sol`, then `cursor claude-opus-5-5-high`), easy to `claude claude-sonnet-5-5` (on
+`RATELIMITED`: `cursor 'grok-4.7[context=256k,reasoning_effort=high,fast=true]'`, then
+`agy gemini-4-hydrogen-high`, then `codex gpt-6.2-sol`; a quick easy job may go to
+`agy gemini-4-neon-high`), with a local model first when the owner has turned them on (section 1,
+**Local models**). A `LOW` line from `usage.py` counts as `RATELIMITED` in every chain here, and so
+does a `RESERVE` line that carries a reviewer or this lead (`codex`, `cursor`, `agy-gemini`) while a
+milestone review is still to come. Its own built-in subagents are not on the roster and take no
+task. Reviews still run through `review.sh`; Codex's own seat, when it is out, is `review.sh`'s
+`fable`. Keep `status.md` from the template like any lead.
+
+**Codex Desktop** has an approval check that may stop `review.sh` or `dispatch.sh`, because they
+send the repository's code to other providers (it did, 2026-12-15). Codex Desktop can ask the owner
+without stopping: at setup, ask once which providers may receive this build's code, naming them
+(OpenAI for Codex; Cursor and xAI for the Grok CLI; Google for agy; Anthropic for Claude), and write
+the answer in `status.md`. Do the setup work, which sends nothing, meanwhile. Until the owner
+answers, nothing can be sent: that wait belongs to the approval check, and this skill never works
+around it. **`codex exec`** (the command under **Resume**) cannot ask anything: a question printed
+there reaches nobody, so it follows rule 4 and section 6 (a lead's choice in `status.md`) and stops
+only at the final report. If an approval check refuses a step there, that step is recorded as not
+done, with the refusal, in `status.md` and the final report.
 
 ## Other tools
 
 Codex, Cursor and agy load this skill too. `bash ~/.claude/skills/build-with-agents/install.sh`
 puts it in each one's skills folder (links for Codex and Cursor; a copy for agy, refreshed by
-running it again after an edit), and installs quota-cli if it is missing. Edit only
-`~/.claude/skills/build-with-agents`. If `usage.py` says quota-cli is not found, tell the owner to
-run the installer; do not install software yourself during a build.
+running it again after an edit; `preflight.sh` says when that copy is out of date), and installs
+quota-cli if it is missing. Edit only `~/.claude/skills/build-with-agents`. If `usage.py` says
+quota-cli is not found, tell the owner to run the installer; do not install software yourself
+during a build.
 
 ## Repo notes
 
 Read the repo's own `CLAUDE.md` and `AGENTS.md`: they are binding and name the test commands. If
 `<SKILL>/repo-notes.local.md` exists (the owner's machine-specific notes, kept out of git), read
-the section for the repo you are building in, and copy its data rules into every brief. Deferred
-work goes in the repo's `TODOS.md`.
+the section for the repo you are building in, and copy its tool rules into `TOOL_NOTES` and its
+data rules into `DATA_RULES` in `_build.md`. Deferred work goes in the repo's `TODOS.md`.
+
+A plan that changes two repositories (a lab and its shared records, say) gets a worktree and a
+branch in each, and a values file for each (`<build>/briefs/_build-<repo>.md`, given to `brief.py`
+with `--values`); each task names its repository. Each milestone gets a review checkout per
+repository and one `review.sh` run per checkout, the milestone named for both (`m1-lab`,
+`m1-records`, each with its own brief and diff), and the final report covers both.
