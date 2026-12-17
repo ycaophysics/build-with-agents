@@ -40,6 +40,9 @@ Look for problems that matter, checked against the code rather than the summary:
   a defect, a screen that visibly misses its approved design.
 - Tests that pass without proving the behaviour (they would still pass if the code were wrong).
 
+Check each claim in the status file against the diff and the test assertions. If they disagree,
+cite the line that settles it. If the evidence is missing, say what you could not verify.
+
 Classify each finding:
 - BIG: one of the problems in the second bullet above, or the change does not do what the plan
   says. Only BIG findings are repaired before the build ends.

@@ -57,6 +57,9 @@ no extra features, no refactors, no other tasks, no outside reviewers, no agents
   invented shorthand, no internal codes, and never the word "gate".
 
 ## Authority
+- If an implementation attempt fails, try another way within your assigned files and constraints.
+  Verify the same outcome with the required commands. If a dependency is missing, finish independent
+  checks and name the gap in OPEN ITEMS. Leave any change of deliverable to the lead and owner.
 - The plan: `<BUILD>/plan.md`. Your task section below says which parts bind you.
 - If the plan cannot be built as written, the code disagrees with it, or a step would need a
   decision the plan does not make, stop and report BLOCKED with the evidence. Do not improvise and
