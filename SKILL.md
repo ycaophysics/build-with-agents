@@ -2,10 +2,12 @@
 name: build-with-agents
 description: |
   Run an implementation build the owner's way: this session leads, bounded workers write the code
-  in a worktree (Claude subagents by default; Cursor's CLI (now the Grok CLI), Antigravity agy (Opus,
-  Sonnet, Gemini 4 Carbon, Gemini 4 Neon and Gemini Helium) and Codex when allowed, named by the owner, or when Claude is
-  out), and Codex, Cursor and agy Gemini 4 Carbon review each milestone read-only at the same time.
-  It checks how much allowance each runner has left and routes work around one that is nearly out.
+  in a worktree (routed across Claude subagents, Antigravity agy (Opus, Sonnet, Gemini 4 Carbon,
+  Gemini 4 Neon and Gemini Helium), Codex and Cursor's Grok CLI by subscription-weighted headroom
+  when outside workers are allowed, or Claude subagents alone when not), and Codex, Cursor and agy
+  Gemini 4 Carbon review each milestone read-only at the same time. It checks each runner's
+  subscription size and remaining allowance, makes the highest-capacity subscribed pool the primary
+  worker, and routes around any pool that is nearly out.
   It runs from setup to the final report without stopping to wait for the owner.
   Use when the owner says "build this", "implement this plan", "run the build", "start the build",
   "/build-with-agents <plan>", or pastes a plan or build prompt and asks for it to be implemented
@@ -61,39 +63,40 @@ the plan (and any notes). `<SKILL>` below means this skill's folder,
 
 ## 1. The roster
 
-| Seat | Runner | Model | Started by |
-|---|---|---|---|
-| Lead | this Claude Code session | Opus 5.5 | |
-| Lead when Claude Code is out (see **When Codex is the lead**) | codex | `gpt-6.3-astra` | the owner |
-| Worker, extra-hard tasks (and a hard task's step up; or a ready hard task that would otherwise wait for a runner, owner 2026-12-10). It is a Claude worker: the `RESERVE` and `LOW` rules hold it back like any other | Claude subagent | Fable 5.2 (`claude-fable-5-2`): `general-purpose` with `model: "fable"`, `effort: "high"` | Agent tool |
-| Worker, hard tasks | Claude subagent | Opus 5.5 (`claude-opus-5-5`): the repo's `opus-high` agent if `.claude/agents/opus-high.md` exists; else `general-purpose` with `model: "opus"`, `effort: "high"` | Agent tool |
-| Worker, medium and easy tasks | Claude subagent | Sonnet 5.5 (`claude-sonnet-5-5`): `general-purpose` with `model: "sonnet"`, `effort: "high"` | Agent tool |
-| Worker, extra-hard when Claude Code is out; hard fourth fallback | codex | `gpt-6.3-astra`, reasoning `xhigh` | `dispatch.sh` (outside workers must be allowed) |
-| Worker, extra-hard second fallback; hard first when the owner names it (owner, 2026-11-17: "Hard work goes to agy carbon high") | agy | `gemini-4-carbon-high` | `dispatch.sh` (allowed) |
-| Worker, extra-hard third fallback | cursor-agent | `claude-fable-5-2-high` (Cursor's allowance for API models) | `dispatch.sh` (allowed) |
-| Worker, hard when Claude Code is out; extra-hard fourth fallback | agy | `claude-opus-5-5-high` (the same Opus 5.5, Antigravity plan) | `dispatch.sh` (allowed) |
-| Worker, hard second fallback; medium fourth fallback | cursor-agent | `claude-opus-5-5-high` (Opus 5.5 on Cursor's allowance for API models) | `dispatch.sh` (allowed) |
-| Worker, hard third fallback | agy | `gemini-4-carbon-medium` | `dispatch.sh` (allowed) |
-| Worker, medium when Claude Code is out | agy | `gemini-4-neon-high` | `dispatch.sh` (allowed) |
-| Worker, medium second fallback; easy fourth fallback | codex | `gpt-6.2-sol`, reasoning `xhigh` | `dispatch.sh` (allowed) |
-| Worker, medium third fallback; easy third fallback | agy | `claude-sonnet-5-5-high` (Sonnet 5.5, Antigravity plan) | `dispatch.sh` (allowed) |
-| Worker, easy when Claude Code is out | cursor-agent | `grok-4.7[context=256k,reasoning_effort=high,fast=true]` (Grok 4.7, high, fast) | `dispatch.sh` (allowed) |
-| Worker, easy second fallback, and quick easy tasks directly when outside workers are allowed (owner, 2026-12-21) | agy | `gemini-helium-high` | `dispatch.sh` (allowed) |
-| Worker, easy only, tried first when the owner turns local models on | ollama, lmstudio, lemonade or local (an OpenAI-compatible local server, driven by opencode, qwen or codex: `LOCAL_HARNESS`) | the model the owner names: `OLLAMA_MODEL`, `LMSTUDIO_MODEL`, `LEMONADE_MODEL`, `LOCAL_MODEL` | `dispatch.sh` (allowed) |
-| Reviewer | codex | `gpt-6.2-sol`, reasoning `xhigh`, read-only. **Never astra.** | `review.sh` |
-| Reviewer | cursor-agent | `grok-4.7[context=256k,reasoning_effort=xhigh,fast=false]` (Grok 4.7, extra high), plan mode, no shell | `review.sh` |
-| Reviewer | agy | `gemini-4-carbon-high`, behind a read-only guard. **Never Argon** (Carbon is better: owner, 2026-11-10). | `review.sh` |
-| Reviewer in Codex's seat when Codex is out (owner, 2026-11-24: "Review with Fable subagent if Codex is out"; section 5) | Claude subagent; `claude -p` for a lead without the Agent tool | Fable 5.2 (`claude-fable-5-2`), effort high, told to change nothing: `general-purpose` with `model: "fable"`, or `review.sh`'s `fable` (plan mode, Read, Grep and Glob only) | Agent tool, or `review.sh` (`fable`) |
+| Seat | Pool | Runner | Model | Started by |
+|---|---|---|---|---|
+| Lead | `claude` | this Claude Code session | Opus 5.5 | |
+| Lead when Claude Code is out (see **When Codex is the lead**) | `codex` | codex | `gpt-6.3-astra` | the owner |
+| Worker, `extra-hard` peer (and a ready `hard` task that would otherwise wait, owner 2026-12-10) | `claude` | Claude subagent (`claude -p` when lead is not Claude Code) | Fable 5.2 (`claude-fable-5-2`): `general-purpose` with `model: "fable"`, `effort: "high"` | Agent tool / `dispatch.sh` |
+| Worker, `hard` peer | `claude` | Claude subagent (`claude -p`) | Opus 5.5 (`claude-opus-5-5`): the repo's `opus-high` agent if `.claude/agents/opus-high.md` exists; else `general-purpose` with `model: "opus"`, `effort: "high"` | Agent tool / `dispatch.sh` |
+| Worker, `medium` and `easy` peer | `claude` | Claude subagent (`claude -p`) | Sonnet 5.5 (`claude-sonnet-5-5`): `general-purpose` with `model: "sonnet"`, `effort: "high"` | Agent tool / `dispatch.sh` |
+| Worker, `extra-hard` and `hard` peer | `codex` | codex | `gpt-6.3-astra`, reasoning `xhigh` | `dispatch.sh` (outside workers must be allowed) |
+| Worker, `medium` and `easy` peer | `codex` | codex | `gpt-6.2-sol`, reasoning `xhigh` | `dispatch.sh` (allowed) |
+| Worker, `extra-hard` peer; `hard` first when named by the owner (owner, 2026-11-17: "Hard work goes to agy carbon high") | `agy-gemini` | agy | `gemini-4-carbon-high` | `dispatch.sh` (allowed) |
+| Worker, `hard` peer | `agy-gemini` | agy | `gemini-4-carbon-medium` | `dispatch.sh` (allowed) |
+| Worker, `medium` peer | `agy-gemini` | agy | `gemini-4-neon-high` | `dispatch.sh` (allowed) |
+| Worker, `easy` peer, and quick easy tasks directly when outside workers are allowed (owner, 2026-12-21) | `agy-gemini` | agy | `gemini-helium-high` | `dispatch.sh` (allowed) |
+| Worker, `hard` peer; `extra-hard` last-resort fallback when all `extra-hard` peers are out | `agy-claude` | agy | `claude-opus-5-5-high` | `dispatch.sh` (allowed) |
+| Worker, `medium` and `easy` peer | `agy-claude` | agy | `claude-sonnet-5-5-high` | `dispatch.sh` (allowed) |
+| Worker, `easy` peer | `cursor` | cursor-agent | `grok-4.7[context=256k,reasoning_effort=high,fast=true]` (Grok 4.7, high, fast) | `dispatch.sh` (allowed) |
+| Worker, `extra-hard` fallback after `WORKER ORDER` pools | Cursor API | cursor-agent | `claude-fable-5-2-high` (Cursor's monthly API allowance) | `dispatch.sh` (allowed) |
+| Worker, `hard` and `medium` fallback after `WORKER ORDER` pools | Cursor API | cursor-agent | `claude-opus-5-5-high` (Cursor's monthly API allowance) | `dispatch.sh` (allowed) |
+| Worker, `easy` only, tried first when the owner turns local models on | local | ollama, lmstudio, lemonade or local (driven by opencode, qwen or codex: `LOCAL_HARNESS`) | the model the owner names: `OLLAMA_MODEL`, `LMSTUDIO_MODEL`, `LEMONADE_MODEL`, `LOCAL_MODEL` | `dispatch.sh` (allowed) |
+| Reviewer | `codex` | codex | `gpt-6.2-sol`, reasoning `xhigh`, read-only. **Never astra.** | `review.sh` |
+| Reviewer | `cursor` | cursor-agent | `grok-4.7[context=256k,reasoning_effort=xhigh,fast=false]` (Grok 4.7, extra high), plan mode, no shell | `review.sh` |
+| Reviewer | `agy-gemini` | agy | `gemini-4-carbon-high`, behind a read-only guard. **Never Argon** (Carbon is better: owner, 2026-11-10). | `review.sh` |
+| Reviewer in Codex's seat when Codex is out (owner, 2026-11-24: "Review with Fable subagent if Codex is out"; section 5) | `claude` | Claude subagent; `claude -p` for a lead without the Agent tool | Fable 5.2 (`claude-fable-5-2`), effort high, told to change nothing: `general-purpose` with `model: "fable"`, or `review.sh`'s `fable` (plan mode, Read, Grep and Glob only) | Agent tool, or `review.sh` (`fable`) |
 
 The model IDs also live in `<SKILL>/bin/roster.sh`; change both in the same edit. A Grok
 configuration is one argument, and it has to be quoted: the brackets are part of the id. Never pick
 a model outside this table, never fall back to `auto`, never swap a reviewer's model because it is
 down (the one exception: Codex's seat goes to Fable). If a task looks too big for its tier, move
-it up a tier. "Never astra" is a reviewer rule: Astra is `extra-hard`'s first fallback, a `hard`
-task's last fallback, and the model when Codex leads. No fallback list holds two models that draw
-on the same `usage.py` line (see **Allowance**), because a rate-limited or `LOW` line is marked
-down as a whole. agy has two lines, so an agy Claude model (`agy-claude`) and an agy Gemini model
-(`agy-gemini`) can share a list; Cursor and Codex appear once per list.
+it up a tier. "Never astra" is a reviewer rule: Astra is Codex's worker for `extra-hard` and `hard`
+tasks and the model when Codex leads. No task's list holds two models that draw on the same
+`usage.py` line (see **Allowance**), because a rate-limited or `LOW` line is marked down as a
+whole. agy has two lines, so an agy Claude model (`agy-claude`) and an agy Gemini model
+(`agy-gemini`) can both appear on a tier; Cursor Grok (`cursor`) and Cursor's monthly API models
+(Opus and Fable) also draw on separate allowances.
 Cursor's Opus and Fable bill a monthly allowance for API models that is apart from Grok's: on
 2026-12-16 both were out until the cycle ended while Grok answered. A rate limit on one of them
 marks down only Cursor's Opus and Fable; Cursor Grok and the Cursor reviewer keep running.
@@ -140,8 +143,8 @@ Studio). They go through `dispatch.sh`, so the permission rule above applies.
 - **First on the easy list** when on: the first of `ollama`, `lmstudio`, `lemonade`, `local` that
   preflight shows `ok`. Verified finished work with a written report and `PASS` verdict is kept even
   if the runner hung or errored after handoff (**Work finished before the runner did**, section 4);
-  anything else, or a `PASS` whose claims do not hold up, goes straight to the next entry, the
-  Claude subagent on Sonnet 5.5 (after undoing any unverified edits in the worktree), with no
+  anything else, or a `PASS` whose claims do not hold up, goes straight to the first available
+  `easy` worker from `WORKER ORDER:` (after undoing any unverified edits in the worktree), with no
   follow-up dispatch and no second local runner for the same task.
 - **One local worker per server at a time**: each server shares one machine's memory. A parallel
   batch gives at most one task to each server and the rest to their usual runners; `dispatch.sh`
@@ -160,40 +163,75 @@ every outside call has a deadline), only reads, writes nothing, and never stops 
 | `agy-claude` | agy Opus and agy Sonnet |
 
 A line is `LOW` when any window has 10% or less left, `RESERVE` when one has 25% or less and none is
-`LOW`, `unknown` when it could not be read (a tool is missing or logged out), and `ok` otherwise;
-the output ends with `LOW:`, `RESERVE:` and `UNKNOWN:` lists.
+`LOW`, `unknown` when it could not be read (a tool is missing or logged out), and `ok` otherwise.
+Because 80% left on a 20x Ultra, Max-20x or ProLite subscription is far more headroom than 80% left
+on a $20 1x Pro subscription, `usage.py` also reads each runner's subscription tier from the CLI
+when reported (`quota-cli`'s `accountLabel`, `cursor-agent`'s `plan`, Hermes's `plan`) or from
+`CLAUDE_PLAN`, `CODEX_PLAN`, `CURSOR_PLAN` and `AGY_PLAN` in `<SKILL>/local.env` (for example
+`AGY_PLAN=ultra` for 20x, `max_5x` for 5x, `pro` for 1x, or an explicit `<N>x`), multiplies that
+plan weight by the tightest remaining window share (`~<eff>x left`, in Pro-plan equivalents), and
+ends with `LOW:`, `RESERVE:`, `UNKNOWN:` and **`WORKER ORDER:`** (highest effective headroom first).
 It reads `quota-cli` for every runner, agy included (`install.sh` installs it). Hermes (`hermes
 usage`) is optional: when it is installed, it fills in agy's lines if quota-cli cannot read them.
 quota-cli cannot find the Grok CLI's login, so the `cursor` line comes from `cursor-agent usage
 --json`. The settings and their overrides are described at the top of `usage.py` and go in
 `<SKILL>/local.env`, which git ignores.
 
-- **When to run it**: at setup after the preflight, before each milestone review, after any
-  `RATELIMITED` line, and once at the end. Copy its lines into the Runners table in `status.md`;
-  the first and last run also go under Measurements.
-- **Workers**: a `LOW` line counts as rate-limited before any model on it is tried. Go to the next
-  entry on the task's list, and bring the line back when a later run shows it `ok`. If `claude` is
-  `LOW`, give every task to the tier's outside runners when outside workers are allowed (otherwise
-  carry on with Claude), and tell the owner in one line what is left and when it resets.
-- **`RESERVE` keeps the rest for the reviewers and the lead**, who draw on the same lines as some
-  fallbacks (`codex`, `cursor` and `agy-gemini` each carry a reviewer; `claude` carries the lead).
-  While a milestone review is still to come, an outside worker on a `RESERVE` line is skipped as
-  if it were `LOW`. On `claude` at `RESERVE`, Claude workers run one at a time, never in parallel;
-  when outside workers are allowed, the other ready tasks go to their tier's outside runners.
-  `agy-claude` carries no other seat, so `RESERVE` there changes nothing.
+- **When to run it**: at setup after the preflight, before each milestone review, right after the
+  last milestone's review finishes when BIG repairs remain (with `USAGE_RESERVE_PCT=0`, so
+  `RESERVE` pools are released for those repairs while `LOW` pools stay held back), after any
+  `RATELIMITED` line, upon resume, and once at the end. Pass `USAGE_LEAD=<your pool>` when the lead
+  is not Claude Code (`codex`, `agy-gemini`, `agy-claude`, or `cursor`). Copy its lines and
+  `WORKER ORDER:` into the Runners section in `status.md`; the first and last run also go under
+  Measurements.
+- **Primary worker follows subscription headroom (`WORKER ORDER:`, owner 2026-12-21)**:
+  - When outside workers are allowed, each task's tier (`extra-hard`, `hard`, `medium`, `easy`)
+    decides **which models are qualified** (section 3), and the latest **`WORKER ORDER:`** from
+    `usage.py` decides **which qualified pool runs first**: walk `WORKER ORDER:` from left to right
+    and pick the first pool that has a peer model in that tier (skipping any runner `preflight.sh`
+    showed down or missing). When two pools in `WORKER ORDER:` have nearly the same `~<eff>x` score
+    and one carries your own lead session, prefer the other pool first so the lead saves its own
+    window. A parallel batch may spread tasks across multiple high-capacity `ok` pools near the top
+    of `WORKER ORDER:`.
+  - After the `WORKER ORDER:` pools come any `unknown` pools that have a peer model for that tier
+    (in order `agy-claude`, `agy-gemini`, `codex`, `claude`, `cursor`, unless preflight showed the
+    runner down), then Cursor's monthly API models (`claude-fable-5-2-high` on `extra-hard`,
+    `claude-opus-5-5-high` on `hard` and `medium`, when `preflight.sh --live` showed them up), and
+    finally on `extra-hard` only, `agy claude-opus-5-5-high` if every `extra-hard` peer is out.
+  - When outside workers are **not** allowed (Claude Code without a `dispatch.sh` permission rule),
+    only the `claude` pool runs workers. When the owner names a specific runner or model for a tier
+    in this build, it goes first and `WORKER ORDER:` orders the remaining pools.
+- **`LOW` and `RESERVE`**: a pool omitted from `WORKER ORDER:` because of `LOW` or protected
+  `RESERVE` is skipped for workers before any model on it is tried, and returns once a later
+  `usage.py` run puts it back in `WORKER ORDER:` (if `claude` goes `LOW`, tell the owner in one line
+  what is left and when it resets). `RESERVE` keeps what is left for the three milestone reviewers
+  (`codex`, `cursor`, `agy-gemini`), the active lead (`USAGE_LEAD`, `claude` by default), and
+  `claude` whenever `codex` is out (`0%` or `unknown`, since Fable on `claude` takes Codex's review
+  seat); any pool carrying none of those (such as `agy-claude` under a Claude or Codex lead) stays
+  in `WORKER ORDER:` at `RESERVE`. If **no eligible worker** remains for a task after filtering by
+  permission, tier, preflight availability, `WORKER ORDER:`, `unknown` pools and Cursor API:
+  - if `claude` is at `RESERVE` (not `LOW`), run Claude workers one at a time, never in parallel;
+  - if outside workers are not permitted and `claude` is `LOW` (above `0%`), tell the owner in one
+    line and run one Claude worker at a time until `claude` hits `0%` or is rate limited;
+  - otherwise record the task under section 6.
 - **Spend what would expire.** The owner corrected two leads that held Claude workers back before
   a reset: on 2026-11-13, with 8% of the week left ("Your opus model still has lots to use until it
   refresh this morning at 7am"), and on 2026-12-10, at `RESERVE` ("Use more workers. I have a full
-  reset expiring at 4pm today."). So when `claude` is `LOW` or `RESERVE` only because of its week
-  window, and that window resets within 8 hours, it holds no Claude worker back: run up to eight.
-  The owner saying a reset is coming is enough. The 5-hour window still counts, because running it
-  out stops the lead too (owner, 2026-11-26: "be aware of running out of 5 hour limit").
-- **Never wait when another seat can take the task.** Reroute at once; a hard task that would wait
-  goes to a Fable subagent, when `claude` can still run a worker (the roster).
+  reset expiring at 4pm today."). When any pool is `LOW` or `RESERVE` only because of a weekly or
+  monthly window with `>0%` left that resets within 8 hours (while every shorter window on that pool
+  has a known percentage above `RESERVE`), `usage.py` keeps it in `WORKER ORDER:` so that expiring
+  quota is spent rather than wasted, and dispatch treats it as eligible until an actual runtime
+  `RATELIMITED` occurs (the owner saying a reset is coming counts the same way). The 5-hour window
+  still counts, because running it out stops a lead on that pool too (owner, 2026-11-26: "be aware
+  of running out of 5 hour limit").
+- **Never wait when another seat can take the task.** Reroute at once; a ready `hard` task whose
+  `hard` pools are all rate limited, `LOW` or busy may step up to `claude-fable-5-2` if `claude` can
+  still run a worker.
 - **Reviewers** always run, a `LOW` one included; only a Codex that is out gives its seat to Fable
   (section 5). Write a `LOW` or `RESERVE` reviewer's line next to its review in `status.md`, so a
   failure there explains itself.
-- **`unknown` changes nothing.** Only `LOW` and `RESERVE` move work.
+- **`unknown` changes nothing.** An `unknown` line is never treated as `LOW`; it stays available
+  after known higher-capacity `WORKER ORDER:` pools unless `preflight.sh` showed its runner down.
 - **What usage.py cannot see**: Cursor's Opus and Fable (`preflight.sh --live` checks them), and
   agy's AI credits, which can run out while its windows show room ("AI credits balance is too
   low"; `dispatch.sh` reports it as `RATELIMITED`).
@@ -252,32 +290,38 @@ branch (`main` or `master`, whichever exists).
   milestones; each ends in something the owner can see or run, visible work first.
 - Each task: one bounded job, the files it owns, the plan sections that bind it, its exact
   verification commands, what it waits on (the tasks whose code it needs), and one of four tiers
-  (owner, 2026-12-21):
+  (owner, 2026-12-21). Within a tier, **pick the peer model whose pool comes first in `usage.py`'s
+  `WORKER ORDER:`** (section 1, **Allowance**; when outside workers are not allowed, use the
+  `claude` peer):
   - **extra-hard**: deep architectural redesigns, tricky concurrency or race bugs, complex security
     or money invariants across modules, multi-repo or subtle algorithmic problems, or a `hard` task
-    still blocked after its follow-up. Claude subagent on Fable 5.2 (outside: codex Astra, then agy
-    Carbon high, then Cursor Fable, then agy Opus). Fable counts as a Claude worker under the
-    `RESERVE` and `LOW` rules. If still blocked after its follow-up, go to section 6 rather than a
+    still blocked after its follow-up. Qualified peers by pool: `claude` Fable 5.2 (`high`),
+    `codex` `gpt-6.3-astra` (`xhigh`), `agy-gemini` `gemini-4-carbon-high`, then Cursor API
+    `claude-fable-5-2-high` (and `agy-claude` `claude-opus-5-5-high` only as a last resort if every
+    `extra-hard` peer is out). If still blocked after its follow-up, go to section 6 rather than a
     weaker model.
   - **hard**: money, orders, broker or account paths, state machines, migrations, cross-module
-    refactors, anything where a mistake loses money or data. Claude subagent on Opus 5.5 (outside:
-    agy Opus, then Cursor Opus, then agy Carbon medium, then codex Astra; when the owner names agy
-    Carbon high for hard work, it goes first and agy Carbon medium is omitted so `agy-gemini`
-    appears once). Its step up, when it stays blocked, is `extra-hard` (section 4). A ready `hard`
-    task whose Opus and outside runners are all rate limited, `LOW` or busy goes to a Fable subagent
-    rather than wait, as long as `claude` can still run a worker. Never a fast or lower-tier model.
+    refactors, anything where a mistake loses money or data. Qualified peers by pool: `claude` Opus
+    5.5 (`high`), `agy-claude` `claude-opus-5-5-high`, `agy-gemini` `gemini-4-carbon-medium` (or
+    `gemini-4-carbon-high` first when the owner names it, omitting `gemini-4-carbon-medium`),
+    `codex` `gpt-6.3-astra` (`xhigh`), then Cursor API `claude-opus-5-5-high`. Its step up, when it
+    stays blocked, is `extra-hard` (section 4). A ready `hard` task whose `hard` pools are all rate
+    limited, `LOW` or busy may use `claude` Fable 5.2 rather than wait, when `claude` can still run
+    a worker. Never a fast or lower-tier model.
   - **medium**: standard feature code, UI screens, endpoints, localized bug fixes, plumbing with
-    real edge cases, tests that need thought. Claude subagent on Sonnet 5.5 at high effort (outside:
-    agy Neon high, then codex Sol, then agy Sonnet, then Cursor Opus). Its step up, when it stays
+    real edge cases, tests that need thought. Qualified peers by pool: `claude` Sonnet 5.5 (`high`),
+    `agy-gemini` `gemini-4-neon-high`, `codex` `gpt-6.2-sol` (`xhigh`), `agy-claude`
+    `claude-sonnet-5-5-high`, then Cursor API `claude-opus-5-5-high`. Its step up, when it stays
     blocked, is `hard`.
   - **easy**: mechanical and fully specified (copy edits from given text, renames, a constant, a
-    test from a given table, quick one-file repairs). When the owner has turned local models on, a
-    local model is tried first (section 1, **Local models**); otherwise Claude subagent on Sonnet
-    5.5 at high effort (outside, only when Claude is out: Cursor Grok 4.7 high fast, then agy Gemini
-    Helium, then agy Sonnet, then codex Sol). A quick, easy job (the quick repair of a BIG finding,
-    a rename, a copy edit) may go directly to agy Gemini Helium (`gemini-helium-high`) whenever
-    outside workers are allowed, Claude up or not (owner, 2026-12-21). Fable and Opus never take
-    easy work.
+    test from a given table, quick one-file repairs). When the owner has turned local models on, an
+    `ok` local server is tried first (section 1, **Local models**); otherwise pick from the
+    qualified peers by `WORKER ORDER:`: `claude` Sonnet 5.5 (`high`), `agy-gemini`
+    `gemini-helium-high`, `agy-claude` `claude-sonnet-5-5-high`, `cursor` Grok 4.7 high fast
+    (`grok-4.7[context=256k,reasoning_effort=high,fast=true]`), `codex` `gpt-6.2-sol` (`xhigh`). A
+    quick, easy job (the quick repair of a BIG finding, a rename, a copy edit) may go directly to
+    `agy` `gemini-helium-high` whenever outside workers are allowed and `agy-gemini` is `ok`
+    (owner, 2026-12-21). Fable and Opus never take easy work.
 - **Parallel**: mark a task parallel when no other task in its group edits any of its files and
   none of them waits on another. Disjoint files are the rule, not a guess: name every file each
   task may touch, as a path regex for `task.sh merge`. A shared file (a router, an index, a
@@ -326,8 +370,10 @@ branch (`main` or `master`, whichever exists).
   local runner also refuses while local models are off (`LOCALOFF`), for a brief that is not
   `Tier: easy` (`NOTEASY`), or while its server runs another task (`LOCALBUSY`); each means the
   task goes to its usual list.
-- **Rate limited, logged out, or `LOW` in the latest `usage.py` run**: reroute the same task to
-  the next entry on its tier's list at once; do not wait. Mark that allowance line down in
+- **Rate limited, logged out, or excluded from the latest `usage.py` `WORKER ORDER:`**: reroute the
+  same task to the next eligible entry for its tier at once; do not wait (a pool that `usage.py`
+  kept in `WORKER ORDER:` under **Spend what would expire** stays eligible until an actual runtime
+  `RATELIMITED` occurs). Mark a runtime `RATELIMITED` or `LOGGEDOUT` allowance line down in
   `status.md` with the time (for agy, `agy-claude` or `agy-gemini`, whichever the model draws on;
   for Cursor's Opus or Fable, only those two), run `usage.py` to see when its window resets, and
   look at it again then (after 30 minutes if that is `unknown`). `LOGGEDOUT` also goes to the
@@ -347,10 +393,11 @@ branch (`main` or `master`, whichever exists).
   so a resume can find them. (The Agent tool's own worktree option starts from the main checkout's
   HEAD, not the build branch.)
   - **How many**: one per ready parallel task, up to eight; fewer when fewer are ready. Never split
-    a task just to fill seats. After a `RATELIMITED` line or a `LOW` run, start no new worker on
-    that allowance line until it is `ok` again (but see **Spend what would expire**). If the Agent
-    tool refuses a start because too many subagents are running, leave the row `todo` and start it
-    when a worker finishes.
+    a task just to fill seats. After a runtime `RATELIMITED` line or when `usage.py` excludes a pool
+    from `WORKER ORDER:`, start no new worker on that allowance line until `usage.py` puts it back in
+    `WORKER ORDER:`. If Claude Code's Agent tool refuses a start because too many subagents are
+    running, give the task to the next eligible outside pool for its tier when outside workers are
+    allowed; otherwise leave the row `todo` and start it when a subagent finishes.
   - **Bring each back** one at a time, in the order they finish:
     `bash <SKILL>/bin/task.sh merge <build worktree> <task worktree> <task-branch> <start> '<owned paths regex>'`.
     It merges and removes nothing when the folder is not a task worktree (`NOTATASK`: the build
@@ -371,17 +418,19 @@ branch (`main` or `master`, whichever exists).
   its commits, rerun the tests it says passed, and confirm the main checkout is still clean and
   `<base>` has not moved. A worker exiting cleanly proves nothing. A report whose STATUS says DONE
   while its OPEN ITEMS list work the task asked for is PARTIAL.
-- **PARTIAL or BLOCKED**: one follow-up dispatch on the same worker that names the gap (fallback
-  entries on a tier's list are for unavailable, rate-limited, `LOW` or `RESERVE` runners, not extra
-  retries of a failed task). Still `PARTIAL` or `BLOCKED` after that follow-up: move the task up one
-  tier once (`easy` -> `medium` -> `hard` -> `extra-hard`). Record every model already tried on the
-  task's row in `status.md` and skip any model that already failed on it when picking from the new
-  tier's list; if every available entry on the new tier already failed on this task (for example, an
-  `easy` task that failed on Claude Sonnet 5.5 while Claude is up), move straight to the next higher
-  tier (`hard` on Opus 5.5) so it gets a stronger model. An `extra-hard` task (whether it began at
-  `extra-hard` or stepped up into it) has no higher tier: once it stays `PARTIAL` or `BLOCKED` after
-  its one follow-up, or if no `extra-hard` runner can run, stop and handle it as section 6 says
-  rather than trying a weaker model. Never a third attempt on the same model or tier.
+- **PARTIAL or BLOCKED**: one follow-up dispatch on the same worker that names the gap (other pools
+  on a tier are for unavailable, rate-limited, `LOW` or `RESERVE` runners, not extra retries of a
+  failed task). Still `PARTIAL` or `BLOCKED` after that follow-up: move the task up one tier once
+  (`easy` -> `medium` -> `hard` -> `extra-hard`). Record every model already tried on the task's row
+  in `status.md` and skip any underlying model that already failed on it across provider aliases
+  (for example `claude-sonnet-5-5` and `agy`'s `claude-sonnet-5-5-high` are both Sonnet 5.5;
+  `claude-opus-5-5` and `claude-opus-5-5-high` are both Opus 5.5); try an untried eligible peer on
+  the new tier first, and move straight to the next higher tier only when no untried eligible peer
+  remains on the new tier (for example, in a Claude-only build where Sonnet 5.5 failed on `easy`,
+  move straight to `hard` on Opus 5.5). An `extra-hard` task (whether it began at `extra-hard` or
+  stepped up into it) has no higher tier: once it stays `PARTIAL` or `BLOCKED` after its one
+  follow-up, or if no `extra-hard` runner can run, stop and handle it as section 6 says rather than
+  trying a weaker model. Never a third attempt on the same model or tier.
 
 ## 5. Milestone review
 
@@ -422,8 +471,10 @@ branch (`main` or `master`, whichever exists).
    misleading sentence on a screen, a security hole, failing tests or build, a screen that visibly
    misses its approved design, or the change not doing what the plan says. Each BIG that holds up
    gets one repair task; rerun its tests; record the repair commit against the finding. No second
-   review round: the repair is reviewed with the next milestone's packet. The last milestone's
-   repairs you check yourself (their diff and tests), and the final report lists them.
+   review round: the repair is reviewed with the next milestone's packet. For the last milestone's
+   repairs, run `USAGE_RESERVE_PCT=0 python3 -I <SKILL>/bin/usage.py` (`python` on Windows) first so
+   `RESERVE` pools are released into `WORKER ORDER:` while `LOW` pools stay held back; check those
+   repairs yourself (their diff and tests), and list them in the final report.
 7. **SMALL** findings that hold up go on the follow-up list in `status.md`.
 8. **A reviewer that cannot run** (logged out, rate limited, timed out, empty): go on with the
    others and write down what it did not read; `LOGGEDOUT` also goes to the owner in one line.
@@ -508,14 +559,16 @@ Then the report:
 
 ## Resume
 
-Read `status.md`. Trust it over memory. For a row left `running`: check `git -C <worktree> log`,
-`git status` and `<build>/reports/<task>.md`, in the task's own worktree when its row names one
-(`git worktree list` shows any that are left). If the work landed, verify it and mark it done. If
-not, first check that no worker is still running for the task (a python, node, codex,
-cursor-agent, agy, claude, opencode or qwen process whose command line names the task or the
-worktree); if one is, wait for it and do not dispatch. Only then delete `<build>/logs/<task>.lock`
-(and `<build>/logs/local-<runner>.lock` when the row ran on a local server and no other task is
-running on that server) if present and dispatch the task again. Never redo a finished item.
+Read `status.md`. Trust it over memory. Run `usage.py` first (with `USAGE_LEAD=<your pool>` when the
+lead is not Claude Code) to refresh `WORKER ORDER:` in `status.md` before redispatching anything.
+For a row left `running`: check `git -C <worktree> log`, `git status` and `<build>/reports/<task>.md`,
+in the task's own worktree when its row names one (`git worktree list` shows any that are left). If
+the work landed, verify it and mark it done. If not, first check that no worker is still running for
+the task (a python, node, codex, cursor-agent, agy, claude, opencode or qwen process whose command
+line names the task or the worktree); if one is, wait for it and do not dispatch. Only then delete
+`<build>/logs/<task>.lock` (and `<build>/logs/local-<runner>.lock` when the row ran on a local
+server and no other task is running on that server) if present and dispatch the task again. Never
+redo a finished item.
 
 If Claude Code's own usage ran out, this session stops with its workers: the build waits on disk
 (`usage.py` shows when it resets).
@@ -529,26 +582,16 @@ codex exec -m gpt-6.3-astra -s danger-full-access -C "<worktree>" "Read <SKILL>/
 ## When Codex is the lead
 
 The roster's lead seat is Codex `gpt-6.3-astra`; Cursor or agy may lead the same way if the owner
-starts one with this skill. A lead without Claude Code's Agent tool sends every worker through
-`dispatch.sh` (Codex launched with `-s danger-full-access` may run it): `extra-hard` to
-`claude claude-fable-5-2` (on `RATELIMITED`: `codex gpt-6.3-astra`, then
-`agy gemini-4-carbon-high`, then `cursor claude-fable-5-2-high`, then `agy claude-opus-5-5-high`,
-and to section 6 if none runs), `hard` to `claude claude-opus-5-5` (on `RATELIMITED`:
-`agy claude-opus-5-5-high`, then `cursor claude-opus-5-5-high`, then `agy gemini-4-carbon-medium`,
-then `codex gpt-6.3-astra`; a `hard` task's step up is `extra-hard`; a ready `hard` task that would
-wait goes to `claude claude-fable-5-2`; `agy gemini-4-carbon-high` goes first when the owner names
-it, omitting `gemini-4-carbon-medium`), `medium` to `claude claude-sonnet-5-5` first (on
-`RATELIMITED`: `agy gemini-4-neon-high`, then `codex gpt-6.2-sol`, then
-`agy claude-sonnet-5-5-high`, then `cursor claude-opus-5-5-high`), `easy` to
-`claude claude-sonnet-5-5` (on `RATELIMITED`:
-`cursor 'grok-4.7[context=256k,reasoning_effort=high,fast=true]'`, then `agy gemini-helium-high`,
-then `agy claude-sonnet-5-5-high`, then `codex gpt-6.2-sol`; a quick easy job may go directly to
-`agy gemini-helium-high`), with a local model first when the owner has turned them on (section 1,
-**Local models**). A `LOW` line from `usage.py` counts as `RATELIMITED` in every chain here, and so
-does a `RESERVE` line that carries a reviewer or this lead (`codex`, `cursor`, `agy-gemini`) while a
-milestone review is still to come. Its own built-in subagents are not on the roster and take no
-task. Reviews still run through `review.sh`; Codex's own seat, when it is out, is `review.sh`'s
-`fable`. Keep `status.md` from the template like any lead.
+starts one with this skill. A lead without Claude Code's Agent tool follows the **exact same tier
+peers and `usage.py` `WORKER ORDER:`** as sections 1, 3 and 4, sending every worker — the `claude`
+pool included (`claude claude-fable-5-2` for `extra-hard`, `claude claude-opus-5-5` for `hard`,
+`claude claude-sonnet-5-5` for `medium` and `easy`) — through `dispatch.sh` (Codex launched with
+`-s danger-full-access` may run it), passing `USAGE_LEAD=codex` (or `agy-gemini`, `agy-claude` or
+`cursor` for those leads) whenever it runs `usage.py` so `RESERVE` protects the active lead's pool.
+When two pools in `WORKER ORDER:` have nearly the same score and one carries this lead, prefer the
+other pool first so the lead preserves its own window. Its own built-in subagents are not on the
+roster and take no task. Reviews still run through `review.sh`; Codex's own seat, when it is out, is
+`review.sh`'s `fable`. Keep `status.md` from the template like any lead.
 
 **Codex Desktop** has an approval check that may stop `review.sh` or `dispatch.sh`, because they
 send the repository's code to other providers (it did, 2026-12-15). Codex Desktop can ask the owner
