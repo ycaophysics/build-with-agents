@@ -3,7 +3,7 @@ name: build-with-agents
 description: |
   Run an implementation build the owner's way: this session leads, bounded workers write the code
   in a worktree (Claude subagents by default; Cursor's CLI (now the Grok CLI), Antigravity agy (Opus,
-  Gemini 4 Carbon, Hydrogen and Neon) and Codex when allowed, named by the owner, or when Claude is
+  Gemini 4 Carbon, Gemini 4 Neon and Gemini Helium) and Codex when allowed, named by the owner, or when Claude is
   out), and Codex, Cursor and agy Gemini 4 Carbon review each milestone read-only at the same time.
   It checks how much allowance each runner has left and routes work around one that is nearly out.
   It runs from setup to the final report without stopping to wait for the owner.
@@ -76,7 +76,7 @@ the plan (and any notes). `<SKILL>` below means this skill's folder,
 | Worker, medium second fallback; easy third fallback | codex | `gpt-6.2-sol`, reasoning `xhigh` | `dispatch.sh` (allowed) |
 | Worker, a hard task's step up when Claude Code is out | cursor-agent | `claude-fable-5-2-high` (Cursor's allowance for API models) | `dispatch.sh` (allowed) |
 | Worker, easy when Claude Code is out | cursor-agent | `grok-4.7[context=256k,reasoning_effort=high,fast=true]` (Grok 4.7, high, fast) | `dispatch.sh` (allowed) |
-| Worker, easy second fallback | agy | `gemini-4-hydrogen-high` | `dispatch.sh` (allowed) |
+| Worker, easy second fallback | agy | `gemini-helium-high` | `dispatch.sh` (allowed) |
 | Worker, easier and quicker tasks when outside workers are allowed (owner, 2026-12-02: "Easier quicker tasks can be deployed to gemini 4 neon high") | agy | `gemini-4-neon-high` | `dispatch.sh` (allowed) |
 | Worker, easy only, tried first when the owner turns local models on | ollama, lmstudio, lemonade or local (an OpenAI-compatible local server, driven by opencode, qwen or codex: `LOCAL_HARNESS`) | the model the owner names: `OLLAMA_MODEL`, `LMSTUDIO_MODEL`, `LEMONADE_MODEL`, `LOCAL_MODEL` | `dispatch.sh` (allowed) |
 | Reviewer | codex | `gpt-6.2-sol`, reasoning `xhigh`, read-only. **Never astra.** | `review.sh` |
@@ -154,7 +154,7 @@ every outside call has a deadline), only reads, writes nothing, and never stops 
 | `claude` | the lead and every Claude subagent, the Fable seat included |
 | `codex` | the Codex reviewer and Codex as a worker |
 | `cursor` | Cursor's monthly plan: the Cursor reviewer and Cursor Grok. Not Cursor's Opus and Fable (above) |
-| `agy-gemini` | agy Carbon (worker and reviewer), Gemini 4 Hydrogen and Gemini 4 Neon |
+| `agy-gemini` | agy Carbon (worker and reviewer), Gemini 4 Neon and Gemini Helium |
 | `agy-claude` | agy Opus |
 
 A line is `LOW` when any window has 10% or less left, `RESERVE` when one has 25% or less and none is
@@ -262,7 +262,7 @@ branch (`main` or `master`, whichever exists).
     on Opus 5.5 (outside: agy Carbon medium, then codex Sol, then Cursor Opus).
   - **easy**: mechanical and fully specified (copy edits from given text, renames, a constant, a
     test from a given table). Claude subagent on Sonnet 5.5 at high effort (outside, only when
-    Claude is out: Cursor Grok 4.7 high fast, then agy Gemini 4 Hydrogen, then codex Sol). When the
+    Claude is out: Cursor Grok 4.7 high fast, then agy Gemini Helium, then codex Sol). When the
     owner has turned local models on, a local model is tried first (section 1, **Local models**).
     A quick, easy job (the quick repair of a BIG finding, a rename, a copy edit) may go to agy Neon
     high instead whenever outside workers are allowed, Claude up or not: the owner's choice for
@@ -520,7 +520,7 @@ hard task's step up goes to `claude claude-fable-5-2`, or `cursor claude-fable-5
 to `claude claude-opus-5-5` first (on `RATELIMITED`: `agy gemini-4-carbon-medium`, then
 `codex gpt-6.2-sol`, then `cursor claude-opus-5-5-high`), easy to `claude claude-sonnet-5-5` (on
 `RATELIMITED`: `cursor 'grok-4.7[context=256k,reasoning_effort=high,fast=true]'`, then
-`agy gemini-4-hydrogen-high`, then `codex gpt-6.2-sol`; a quick easy job may go to
+`agy gemini-helium-high`, then `codex gpt-6.2-sol`; a quick easy job may go to
 `agy gemini-4-neon-high`), with a local model first when the owner has turned them on (section 1,
 **Local models**). A `LOW` line from `usage.py` counts as `RATELIMITED` in every chain here, and so
 does a `RESERVE` line that carries a reviewer or this lead (`codex`, `cursor`, `agy-gemini`) while a

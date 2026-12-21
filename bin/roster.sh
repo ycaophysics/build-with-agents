@@ -69,7 +69,7 @@ CODEX_HARD_MODEL="gpt-6.3-astra"                 # hard: 4th fallback
 CODEX_WORKER_MODEL="gpt-6.2-sol"                 # medium: 2nd fallback; easy: 3rd
 CODEX_WORKER_EFFORT="xhigh"                      # every codex worker; dispatch.sh passes it
 CURSOR_EASY_MODEL="grok-4.7[context=256k,reasoning_effort=high,fast=true]"    # easy: 1st fallback. high, fast (owner, 2026-12-09)
-AGY_EASY_MODEL="gemini-4-hydrogen-high"   # easy: 2nd fallback; Hydrogen replaced Flash (owner, 2026-11-12)
+AGY_EASY_MODEL="gemini-helium-high"       # easy: 2nd fallback; Helium replaced Hydrogen (owner, 2026-12-21)
 AGY_NEON_MODEL="gemini-4-neon-high"       # easier, quicker tasks (owner, 2026-12-02: "Easier quicker tasks can be deployed to gemini 4 neon high")
 # Cursor bills its API models (Opus and Fable here) from a monthly allowance of their own, apart
 # from Grok: on 2026-12-16 both answered "You've hit your usage limit ... your monthly cycle ends

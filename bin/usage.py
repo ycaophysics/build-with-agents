@@ -4,8 +4,8 @@
     python3 -I usage.py      (python -I usage.py on Windows)
 
 Every runner is read from quota-cli (install.sh installs it), which reads each CLI's stored login
-read-only and never refreshes it. agy-gemini is agy's Gemini pool, which Gemini Carbon, Hydrogen and
-Neon use; agy-claude is its Claude/GPT pool. quota-cli reads agy from version 0.4.0. When it cannot
+read-only and never refreshes it. agy-gemini is agy's Gemini pool, which Gemini Carbon, Neon and
+Helium use; agy-claude is its Claude/GPT pool. quota-cli reads agy from version 0.4.0. When it cannot
 read agy, Hermes is asked instead if it is installed (`hermes usage --provider
 antigravity-subscription-directsdk --json`); Hermes is optional. Cursor's CLI is the Grok CLI since
 2026-12-05 and keeps its login where quota-cli 0.4.0 does not look, so when quota-cli cannot read
