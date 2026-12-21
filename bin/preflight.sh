@@ -183,17 +183,21 @@ fi
 
 # agy loads a copy of this skill, not a link, and an agy lead with an old copy follows old rules: an
 # agy-led build met "REVIEW MODEL NOT LISTED: grok-4.7-xhigh" from a stale roster (2026-12-10).
+SKILL_VER="$(tr -d '[:space:]' < "$HERE/../VERSION" 2>/dev/null || true)"
+VER_TAG="${SKILL_VER:+v$SKILL_VER; }"
 AGY_COPY="$HOME/.gemini/config/skills/build-with-agents"
 if [ -d "$AGY_COPY" ]; then
   stale=""
-  for f in $(cd "$HERE/.." && ls SKILL.md bin/*.sh bin/*.py bin/*.mjs templates/*.md 2>/dev/null); do
+  for f in $(cd "$HERE/.." && ls VERSION SKILL.md bin/*.sh bin/*.py bin/*.mjs templates/*.md 2>/dev/null); do
     cmp -s "$HERE/../$f" "$AGY_COPY/$f" || stale="$stale $f"
   done
   if [ -n "$stale" ]; then
-    echo "skill  : agy's copy at $AGY_COPY is OUT OF DATE ($stale ). Tell the owner; bash install.sh refreshes it"
+    echo "skill  : ${VER_TAG}agy's copy at $AGY_COPY is OUT OF DATE ($stale ). Tell the owner; bash install.sh refreshes it"
   else
-    echo "skill  : agy's copy is current"
+    echo "skill  : ${VER_TAG}agy's copy is current"
   fi
+elif [ -n "$SKILL_VER" ]; then
+  echo "skill  : v$SKILL_VER"
 fi
 
 # Local models (Ollama, LM Studio, Lemonade, or any OpenAI-compatible `local` server): easy tasks

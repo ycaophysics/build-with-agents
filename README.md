@@ -298,4 +298,5 @@ If `repo-notes.local.md` exists next to SKILL.md, the lead reads the section for
 | `bin/agy-readonly-guard.mjs` | Keeps the agy reviewer read-only |
 | `templates/` | The status file, worker rules and review brief that the lead fills in |
 | `install.sh` | Installs the skill for Codex, Cursor and agy, and installs quota-cli |
+| `VERSION`, `CHANGELOG.md` | Current release version and release history |
 | `TODOS.md` | Known follow-ups |
