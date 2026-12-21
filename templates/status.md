@@ -22,7 +22,7 @@ Started: <YYYY-MM-DD HH:MM> by <LEAD AND MODEL>.
 | cursor Opus and Fable (workers) | claude-opus-5-5-high, claude-fable-5-2-high | <up / out until ...> | | not in usage.py: preflight --live |
 | agy Carbon (review; Gemini workers) | gemini-4-carbon-high | | | <agy-gemini line> |
 | agy Opus (worker, when Claude is out) | claude-opus-5-5-high | | | <agy-claude line> |
-| Local (easy only; <on / off>) | <ollama / lmstudio / lemonade and the model the owner named> | | | none: runs on the owner's machine |
+| Local (easy only; <on / off>) | <ollama / lmstudio / lemonade / local and the model the owner named> | | | none: runs on the owner's machine |
 
 ## Owner answers during the build
 

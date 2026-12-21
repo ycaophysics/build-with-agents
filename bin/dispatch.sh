@@ -3,15 +3,16 @@
 # holds a worker transcript. Claude subagents do not go through here: the lead starts them with
 # its own Agent tool. This is for cursor-agent (the Grok CLI since 2026-12-05), agy, codex, and
 # `claude -p` when the lead is not Claude Code. It also runs the local models (Ollama, LM Studio,
-# Lemonade) through Codex CLI, Qwen Code or OpenCode (LOCAL_HARNESS in roster.sh), when the owner
-# has turned them on, and only for an easy task.
+# Lemonade, or any OpenAI-compatible `local` server) through OpenCode, Qwen Code or Codex CLI
+# (LOCAL_HARNESS in roster.sh), when the owner has turned them on, and only for an easy task.
 #
 #   dispatch.sh <task> <runner> <model> <brief> <worktree> <build-dir>
-#     runner: claude | agy | cursor | codex | ollama | lmstudio | lemonade
+#     runner: claude | agy | cursor | codex | ollama | lmstudio | lemonade | local
 #
 #   dispatch.sh E3 cursor 'grok-4.7[context=256k,reasoning_effort=high,fast=true]' <build>/briefs/E3.md <worktree> <build>
 #   dispatch.sh D1 agy    claude-opus-5-5-high  <build>/briefs/D1.md <worktree> <build>
 #   dispatch.sh E4 ollama qwen3.8:27b           <build>/briefs/E4.md <worktree> <build>
+#   dispatch.sh E5 local  Qwen/Qwen4-35B-A3B    <build>/briefs/E5.md <worktree> <build>
 #
 # A Grok configuration is one argument: quote it, because the brackets are part of the id.
 #
@@ -70,30 +71,35 @@ roster_has() {
 }
 
 if [ "$#" -ne 6 ]; then
-  echo "usage: dispatch.sh <task> <claude|agy|cursor|codex|ollama|lmstudio|lemonade> <model> <brief> <worktree> <build-dir>" >&2
+  echo "usage: dispatch.sh <task> <claude|agy|cursor|codex|ollama|lmstudio|lemonade|local> <model> <brief> <worktree> <build-dir>" >&2
   exit 2
 fi
 TASK="$1"; RUNNER="$2"; MODEL="$3"; BRIEF="$4"; WT="$5"; BUILD="$6"
 
-case "$RUNNER" in claude|agy|cursor|codex|ollama|lmstudio|lemonade) ;; *)
-  echo "$TASK - unknown runner '$RUNNER' (want claude, agy, cursor, codex, ollama, lmstudio or lemonade)" >&2; exit 2 ;;
+case "$RUNNER" in claude|agy|cursor|codex|ollama|lmstudio|lemonade|local) ;; *)
+  echo "$TASK - unknown runner '$RUNNER' (want claude, agy, cursor, codex, ollama, lmstudio, lemonade or local)" >&2; exit 2 ;;
 esac
-LOCAL=""; case "$RUNNER" in ollama|lmstudio|lemonade) LOCAL=yes ;; esac
-if [ -n "$LOCAL" ] && ! local_on; then
+IS_LOCAL=""; case "$RUNNER" in ollama|lmstudio|lemonade|local) IS_LOCAL=yes ;; esac
+if [ -n "$IS_LOCAL" ] && ! local_on; then
   echo "$TASK $RUNNER LOCALOFF local workers are off; only the owner turns them on (LOCAL_WORKERS=on)" >&2; exit 2
 fi
 ALLOWED="$(worker_models "$RUNNER")"
-if [ -n "$LOCAL" ] && [ -z "$ALLOWED" ]; then
-  echo "$TASK $RUNNER NOTINROSTER no $RUNNER model is set; the owner names one ($(printf '%s' "$RUNNER" | tr '[:lower:]' '[:upper:]')_MODEL in local.env)" >&2; exit 2
-fi
-if ! roster_has "$ALLOWED" "$MODEL"; then
+if [ -n "$IS_LOCAL" ]; then
+  if [ -z "$ALLOWED" ]; then
+    echo "$TASK $RUNNER NOTINROSTER no $RUNNER model is set; the owner names one ($(printf '%s' "$RUNNER" | tr '[:lower:]' '[:upper:]')_MODEL in local.env)" >&2; exit 2
+  fi
+  if [ "$MODEL" != "$ALLOWED" ]; then
+    echo "$TASK $RUNNER NOTINROSTER '$MODEL' is not on the roster as a worker model for $RUNNER (roster.sh); allowed: $ALLOWED" >&2
+    exit 2
+  fi
+elif ! roster_has "$ALLOWED" "$MODEL"; then
   echo "$TASK $RUNNER NOTINROSTER '$MODEL' is not on the roster as a worker model for $RUNNER (roster.sh); allowed: $ALLOWED" >&2
   exit 2
 fi
 [ -f "$BRIEF" ] || { echo "$TASK $RUNNER NOBRIEF $BRIEF does not exist" >&2; exit 2; }
 # The first word of the brief's "Tier:" line: easy, medium or hard.
 TIER="$(grep -iE '^Tier:' "$BRIEF" | head -1 | sed -E 's/^[Tt][Ii][Ee][Rr]:[[:space:]]*//; s/[^A-Za-z].*$//' | tr '[:upper:]' '[:lower:]')"
-if [ -n "$LOCAL" ] && [ "$TIER" != easy ]; then
+if [ -n "$IS_LOCAL" ] && [ "$TIER" != easy ]; then
   echo "$TASK $RUNNER NOTEASY local models take only easy tasks, and the brief has no 'Tier: easy' line" >&2; exit 2
 fi
 case "$TIER" in hard) DEF_TIMEOUT=5400 ;; easy) DEF_TIMEOUT=2400 ;; *) DEF_TIMEOUT=3600 ;; esac
@@ -103,9 +109,14 @@ case "$RUNNER" in
   cursor) [ -e "$CURSOR" ] || { echo "$TASK $RUNNER NORUNNER cursor-agent not found at $CURSOR (set CURSOR_AGENT)" >&2; exit 2; } ;;
   agy)    [ -e "$AGY" ]    || { echo "$TASK $RUNNER NORUNNER agy not found at $AGY (set AGY)" >&2; exit 2; } ;;
   *)
-    local_harness_ok || { echo "$TASK $RUNNER NORUNNER LOCAL_HARNESS is '$LOCAL_HARNESS'; it must be codex, qwen or opencode" >&2; exit 2; }
+    local_harness_ok || { echo "$TASK $RUNNER NORUNNER LOCAL_HARNESS is '$LOCAL_HARNESS'; it must be opencode, qwen or codex" >&2; exit 2; }
     command -v "$LOCAL_HARNESS" >/dev/null 2>&1 || { echo "$TASK $RUNNER NORUNNER $LOCAL_HARNESS, which drives the local models (LOCAL_HARNESS), is not on PATH" >&2; exit 2; }
-    local_up "$RUNNER" || { echo "$TASK $RUNNER NORUNNER $(local_url "$RUNNER") does not answer, or does not list $MODEL" >&2; exit 2; } ;;
+    probe="$(local_probe "$RUNNER")"
+    case "$probe" in
+      OK*) ;;
+      NOTLISTED*) echo "$TASK $RUNNER NORUNNER $(local_url "$RUNNER") does not list $MODEL" >&2; exit 2 ;;
+      *) echo "$TASK $RUNNER NORUNNER ${probe#DOWN }" >&2; exit 2 ;;
+    esac ;;
 esac
 git_safe_dir "$WT"   # a worktree on a drive without file owners (exFAT) needs safe.directory
 git -C "$WT" rev-parse --git-dir >/dev/null 2>&1 || { echo "$TASK $RUNNER NOWORKTREE $WT is not a git checkout" >&2; exit 2; }
@@ -120,7 +131,7 @@ if ! mkdir "$LOCK" 2>/dev/null; then
 fi
 trap 'rmdir "$LOCK" 2>/dev/null' EXIT
 # One local task per server: a second one would share the same model and memory.
-if [ -n "$LOCAL" ]; then
+if [ -n "$IS_LOCAL" ]; then
   SLOCK="$BUILD/logs/local-$RUNNER.lock"
   if ! mkdir "$SLOCK" 2>/dev/null; then
     echo "$TASK $RUNNER LOCALBUSY $RUNNER is running another task of this build (remove $SLOCK if that is stale)" >&2
@@ -135,12 +146,7 @@ VERDICT="$BUILD/logs/$TASK.verdict"
 REPORT="$BUILD/reports/$TASK.md"
 rm -f "$VERDICT" "$REPORT"
 
-# Runners get absolute paths, because they start in another folder. On Windows those are C:/...
-# paths (forward slashes work in every runner and need no escaping).
-runner_path() {
-  cygpath -ma "$1" 2>/dev/null && return
-  case "$1" in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$PWD" "$1" ;; esac
-}
+# runner_path (from roster.sh) converts paths to absolute form (C:/... on Windows).
 WT_W="$(runner_path "$WT")"; BUILD_W="$(runner_path "$BUILD")"; BRIEF_W="$(runner_path "$BRIEF")"
 VERDICT_W="$(runner_path "$VERDICT")"; REPORT_W="$(runner_path "$REPORT")"
 
@@ -156,7 +162,7 @@ When you finish, write two files; they are the only handoff the lead reads, and 
 Write those two files last, when nothing else is left to do: a run may be stopped a few minutes after both stop changing."
 # A local model does not know its own name, and its harness tells it it is Codex, Qwen or
 # OpenCode: left alone, its commits named gpt-6.1-sol, gpt-5.5-codex or "Qwen" (tested 2026-11-17).
-if [ -n "$LOCAL" ]; then
+if [ -n "$IS_LOCAL" ]; then
   PROMPT="$PROMPT
 The model doing this task is ${MODEL}, running on this machine; your harness's name for you is not it. End every commit message with exactly this line: Co-Authored-By: ${MODEL} <noreply@localhost>"
 fi
@@ -206,77 +212,13 @@ case "$RUNNER" in
     # left to the owner's ~/.codex/config.toml (Codex's own default for gpt-6.2-sol is low).
     printf '%s' "$PROMPT" | run_with_deadline codex exec - -m "$MODEL" -s danger-full-access \
       -c "model_reasoning_effort=\"$CODEX_WORKER_EFFORT\"" -C "$WT_W" -o "$(runner_path "$BUILD/logs/$TASK-$STAMP.last.md")" >"$LOG" 2>&1; rc=$? ;;
-  ollama|lmstudio|lemonade)
-    # Each harness runs with a home of its own, never the owner's: the owner's ~/.codex (skills,
-    # MCP servers, global instructions) made a 137,599-token request that no small model's
-    # context holds, and the owner's ~/.qwen adds a memory recall and a memory extractor to every
-    # run (tested 2026-11-17). The repo's AGENTS.md (and QWEN.md) still apply.
-    if [ "$LOCAL_HARNESS" = qwen ]; then
-      # Qwen Code against the server's Chat Completions endpoint. Its home holds only settings
-      # that keep it from reporting usage or writing memories. The key is a placeholder, so a
-      # real OPENAI_API_KEY in the environment is never sent to the local server. --add-dir lets
-      # its file tools write the report and verdict outside the worktree.
-      LHOME="$BUILD/logs/$TASK-$STAMP.qwen-home"; mkdir -p "$LHOME"
-      printf '%s\n' '{"privacy": {"usageStatisticsEnabled": false}, "telemetry": {"enabled": false, "logPrompts": false},' \
-        ' "memory": {"enableManagedAutoMemory": false, "enableManagedAutoDream": false, "enableAutoSkill": false}}' > "$LHOME/settings.json"
-      (cd "$WT" && printf '%s' "$PROMPT" | QWEN_HOME="$(runner_path "$LHOME")" QWEN_CODE_SUPPRESS_YOLO_WARNING=1 \
-        run_with_deadline qwen --auth-type openai --openai-base-url "$(local_url "$RUNNER")" --openai-api-key local \
-        -m "$MODEL" --yolo --add-dir "$BUILD_W" --chat-recording false -o text) >"$LOG" 2>&1; rc=$?
-    elif [ "$LOCAL_HARNESS" = opencode ]; then
-      # OpenCode against the server's Chat Completions endpoint. Config, data and cache live in
-      # this folder, never the owner's ~/.config/opencode. A repo opencode.json is not loaded, and
-      # this config is applied last, so the repo cannot point the run at another provider. Web
-      # search and web fetch are denied. The model list is the copy bundled with the release
-      # (checked on 1.19.6, 2026-11-17). --auto approves tool calls; external_directory is allowed
-      # so the report and verdict, which sit outside the worktree, can be written.
-      LHOME="$BUILD/logs/$TASK-$STAMP.opencode-home"
-      mkdir -p "$LHOME/config/opencode" "$LHOME/data" "$LHOME/state" "$LHOME/cache"
-      mid=$(printf '%s' "$MODEL" | sed 's/\\/\\\\/g; s/"/\\"/g')
-      url=$(printf '%s' "$(local_url "$RUNNER")" | sed 's/\\/\\\\/g; s/"/\\"/g')
-      CFG="$LHOME/config/opencode/opencode.json"
-      cat > "$CFG" << EOF
-{
-  "\$schema": "https://opencode.ai/config.json",
-  "autoupdate": false,
-  "share": "disabled",
-  "model": "localrt/${mid}",
-  "small_model": "localrt/${mid}",
-  "enabled_providers": ["localrt"],
-  "provider": {
-    "localrt": {
-      "npm": "@ai-sdk/openai-compatible",
-      "name": "${RUNNER}",
-      "options": { "baseURL": "${url}", "apiKey": "local" },
-      "models": { "${mid}": { "name": "${mid}" } }
-    }
-  },
-  "permission": {
-    "edit": "allow",
-    "bash": "allow",
-    "read": "allow",
-    "external_directory": "allow",
-    "websearch": "deny",
-    "webfetch": "deny"
-  }
-}
-EOF
-      (cd "$WT" && printf '%s' "$PROMPT" | XDG_CONFIG_HOME="$(runner_path "$LHOME/config")" \
-        XDG_DATA_HOME="$(runner_path "$LHOME/data")" XDG_STATE_HOME="$(runner_path "$LHOME/state")" \
-        XDG_CACHE_HOME="$(runner_path "$LHOME/cache")" OPENCODE_DISABLE_MODELS_FETCH=1 \
-        OPENCODE_DISABLE_AUTOUPDATE=1 OPENCODE_DISABLE_PROJECT_CONFIG=1 \
-        OPENCODE_DISABLE_DEFAULT_PLUGINS=1 OPENCODE_DISABLE_EXTERNAL_SKILLS=1 \
-        OPENCODE_DISABLE_CLAUDE_CODE=1 OPENCODE_DISABLE_LSP_DOWNLOAD=1 \
-        OPENCODE_CONFIG_CONTENT="$(cat "$CFG")" \
-        run_with_deadline opencode run --pure --auto --dir "$WT_W" --model "localrt/$MODEL") >"$LOG" 2>&1; rc=$?
-    else
-      # Codex against the server's Responses endpoint. Plugins are off: a fresh Codex home
-      # otherwise clones the plugin catalog on every run.
-      LHOME="$BUILD/logs/$TASK-$STAMP.codex-home"; mkdir -p "$LHOME"
-      printf '%s' "$PROMPT" | CODEX_HOME="$(runner_path "$LHOME")" run_with_deadline codex exec - -m "$MODEL" \
-        -c "model_providers.localrt.name=\"$RUNNER\"" -c "model_providers.localrt.base_url=\"$(local_url "$RUNNER")\"" \
-        -c 'model_providers.localrt.wire_api="responses"' -c 'model_provider="localrt"' \
-        --disable plugins --disable remote_plugin -s danger-full-access -C "$WT_W" -o "$(runner_path "$BUILD/logs/$TASK-$STAMP.last.md")" >"$LOG" 2>&1; rc=$?
-    fi ;;
+  ollama|lmstudio|lemonade|local)
+    # run_local_harness (roster.sh) gives each run an isolated settings home (never the owner's
+    # ~/.codex, ~/.qwen or ~/.config/opencode), passes LOCAL_API_KEY only via environment variables,
+    # and lets file tools write the report and verdict into the build folder outside the worktree.
+    LHOME="$BUILD/logs/$TASK-$STAMP.$LOCAL_HARNESS-home"
+    printf '%s' "$PROMPT" | run_local_harness write "$TIMEOUT" "$RUNNER" "$MODEL" "$WT" "$BUILD" "$LHOME" "$TASK" >"$LOG" 2>&1; rc=$?
+    rm -rf "$LHOME" 2>/dev/null || (sleep 1; rm -rf "$LHOME" 2>/dev/null) || true ;;
 esac
 elapsed=$(( $(date +%s) - start ))
 dur=$(printf '%02d:%02d:%02d' $((elapsed/3600)) $((elapsed%3600/60)) $((elapsed%60)))

@@ -63,11 +63,7 @@ git_safe_dir "$CO"   # a checkout on a drive without file owners (exFAT) needs s
 git -C "$CO" rev-parse --git-dir >/dev/null 2>&1 || { echo "$M NOCHECKOUT $CO is not a git checkout" >&2; exit 2; }
 mkdir -p "$BUILD/logs" "$BUILD/reviews"
 
-# Absolute paths, because the runners start in another folder: C:/... paths on Windows.
-runner_path() {
-  cygpath -ma "$1" 2>/dev/null && return
-  case "$1" in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$PWD" "$1" ;; esac
-}
+# runner_path (from roster.sh) converts paths to absolute form (C:/... on Windows).
 CO_W="$(runner_path "$CO")"; BUILD_W="$(runner_path "$BUILD")"; BRIEF_W="$(runner_path "$BRIEF")"
 ASK="Read ${BRIEF_W} and follow it exactly. Reply with the review report only."
 

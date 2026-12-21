@@ -78,7 +78,7 @@ the plan (and any notes). `<SKILL>` below means this skill's folder,
 | Worker, easy when Claude Code is out | cursor-agent | `grok-4.7[context=256k,reasoning_effort=high,fast=true]` (Grok 4.7, high, fast) | `dispatch.sh` (allowed) |
 | Worker, easy second fallback | agy | `gemini-4-hydrogen-high` | `dispatch.sh` (allowed) |
 | Worker, easier and quicker tasks when outside workers are allowed (owner, 2026-12-02: "Easier quicker tasks can be deployed to gemini 4 neon high") | agy | `gemini-4-neon-high` | `dispatch.sh` (allowed) |
-| Worker, easy only, tried first when the owner turns local models on | ollama, lmstudio or lemonade (a local server, driven by codex, qwen or opencode: `LOCAL_HARNESS`) | the model the owner names: `OLLAMA_MODEL`, `LMSTUDIO_MODEL`, `LEMONADE_MODEL` | `dispatch.sh` (allowed) |
+| Worker, easy only, tried first when the owner turns local models on | ollama, lmstudio, lemonade or local (an OpenAI-compatible local server, driven by opencode, qwen or codex: `LOCAL_HARNESS`) | the model the owner names: `OLLAMA_MODEL`, `LMSTUDIO_MODEL`, `LEMONADE_MODEL`, `LOCAL_MODEL` | `dispatch.sh` (allowed) |
 | Reviewer | codex | `gpt-6.2-sol`, reasoning `xhigh`, read-only. **Never astra.** | `review.sh` |
 | Reviewer | cursor-agent | `grok-4.7[context=256k,reasoning_effort=xhigh,fast=false]` (Grok 4.7, extra high), plan mode, no shell | `review.sh` |
 | Reviewer | agy | `gemini-4-carbon-high`, behind a read-only guard. **Never Argon** (Carbon is better: owner, 2026-11-10). | `review.sh` |
@@ -119,21 +119,28 @@ has added a permission rule for `<SKILL>/bin/dispatch.sh`. Look for one in
 a Claude subagent; do not try an outside worker, and never work around a refusal. Reviews are
 read-only and need no rule.
 
-**Local models** (Ollama, LM Studio, Lemonade) run on the owner's own machine and cost no
-allowance. They are off unless the owner turns them on: `LOCAL_WORKERS=on` in `<SKILL>/local.env`,
-or the owner's own words in this conversation ("use local models"), in which case pass
-`LOCAL_WORKERS=on` in the environment of each `dispatch.sh` call. The owner also names the model
-for each server (`OLLAMA_MODEL`, `LMSTUDIO_MODEL`, `LEMONADE_MODEL`); a server without one is not
-used, and you never pick one. Server addresses default to `OLLAMA_URL`, `LMSTUDIO_URL` and
-`LEMONADE_URL` in `roster.sh`. `LOCAL_HARNESS` (`codex`, the default, `qwen` for Qwen Code, or
-`opencode` for OpenCode) is the program that drives every local model; that too is the owner's
-setting, never yours. They go through `dispatch.sh`, so the permission rule above applies.
+**Local models** (Ollama, LM Studio, Lemonade, or any other OpenAI-compatible local server such as
+`llama.cpp`, vLLM, SGLang or `loom-serve` under the `local` runner) run on the owner's own machine
+and cost no allowance. They are off unless the owner turns them on: `LOCAL_WORKERS=on` in
+`<SKILL>/local.env`, or the owner's own words in this conversation ("use local models"), in which
+case pass `LOCAL_WORKERS=on` in the environment of `preflight.sh` and each `dispatch.sh` call (along
+with any local model, URL or harness the owner explicitly named in the message). The owner also
+names the model for each server (`OLLAMA_MODEL`, `LMSTUDIO_MODEL`, `LEMONADE_MODEL`, `LOCAL_MODEL`);
+a server without one is not used, and you never pick one. Server addresses default to `OLLAMA_URL`,
+`LMSTUDIO_URL`, `LEMONADE_URL` and `LOCAL_URL` (`http://localhost:8080/v1`) in `roster.sh`.
+`LOCAL_HARNESS` (`opencode` for OpenCode v1 or v2, `qwen` for Qwen Code, or `codex` for Codex CLI;
+defaults to the first of those on `PATH`) is the program that drives every local model; when set,
+that too is the owner's choice, never yours (`opencode` and `qwen` speak Chat Completions, which
+every local server supports; `codex` requires the `/responses` endpoint, supported by Ollama and LM
+Studio). They go through `dispatch.sh`, so the permission rule above applies.
 - **Easy tasks only**, never medium or hard, and never a review or a repair of a review finding.
   `dispatch.sh` refuses a brief without a `Tier: easy` line.
-- **First on the easy list** when on: the first of ollama, lmstudio, lemonade that preflight shows
-  `ok`. Anything but `PASS` (or a `PASS` whose claims do not hold up) goes straight to the next
-  entry, the Claude subagent on Sonnet 5.5; there is no follow-up dispatch and no second local
-  runner for the same task.
+- **First on the easy list** when on: the first of `ollama`, `lmstudio`, `lemonade`, `local` that
+  preflight shows `ok`. Verified finished work with a written report and `PASS` verdict is kept even
+  if the runner hung or errored after handoff (**Work finished before the runner did**, section 4);
+  anything else, or a `PASS` whose claims do not hold up, goes straight to the next entry, the
+  Claude subagent on Sonnet 5.5 (after undoing any unverified edits in the worktree), with no
+  follow-up dispatch and no second local runner for the same task.
 - **One local worker per server at a time**: each server shares one machine's memory. A parallel
   batch gives at most one task to each server and the rest to their usual runners; `dispatch.sh`
   refuses a second one (`LOCALBUSY`).
@@ -294,7 +301,7 @@ branch (`main` or `master`, whichever exists).
   it run in the background and wait for its notification.
 - **Outside worker** (only when allowed):
   `bash <SKILL>/bin/dispatch.sh <task> <runner> <model> <brief> <worktree> <build>`, runner one of
-  `claude`, `agy`, `cursor`, `codex`, or a local `ollama`, `lmstudio`, `lemonade`. Its deadline
+  `claude`, `agy`, `cursor`, `codex`, or a local `ollama`, `lmstudio`, `lemonade`, `local`. Its deadline
   comes from the brief's tier: hard 90 minutes, medium 60, easy 40 (the owner's numbers,
   2026-12-02). It prints one line: `PASS`, `VERIFYFAIL`, `NOVERDICT`, `FAIL`, `EMPTY`,
   `RATELIMITED` or `LOGGEDOUT` (exit 86), or `TIMEOUT` (exit 87). An agy worker still running
@@ -486,9 +493,10 @@ Read `status.md`. Trust it over memory. For a row left `running`: check `git -C 
 `git status` and `<build>/reports/<task>.md`, in the task's own worktree when its row names one
 (`git worktree list` shows any that are left). If the work landed, verify it and mark it done. If
 not, first check that no worker is still running for the task (a python, node, codex,
-cursor-agent, agy or claude process whose command line names the task or the worktree); if one
-is, wait for it and do not dispatch. Only then delete `<build>/logs/<task>.lock` if present and
-dispatch the task again. Never redo a finished item.
+cursor-agent, agy, claude, opencode or qwen process whose command line names the task or the
+worktree); if one is, wait for it and do not dispatch. Only then delete `<build>/logs/<task>.lock`
+(and `<build>/logs/local-<runner>.lock` when the row ran on a local server and no other task is
+running on that server) if present and dispatch the task again. Never redo a finished item.
 
 If Claude Code's own usage ran out, this session stops with its workers: the build waits on disk
 (`usage.py` shows when it resets).

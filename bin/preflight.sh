@@ -17,7 +17,8 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=deadline.sh
 . "$HERE/deadline.sh"  # run_deadline: the checks below need no GNU timeout
 LIVE=""; [ "${1:-}" = "--live" ] && LIVE=yes
-T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+T="$(mktemp -d)"; CACHE_TMP=""
+trap 'rm -rf "$T" ${CACHE_TMP:+"$CACHE_TMP"}' EXIT
 
 listed() {  # listed <file> <model>...  -> names the models missing from the list
   local f="$1" miss=""; shift
@@ -195,35 +196,80 @@ if [ -d "$AGY_COPY" ]; then
   fi
 fi
 
-# Local models (Ollama, LM Studio, Lemonade): easy tasks only, and only when the owner turns them on.
+# Local models (Ollama, LM Studio, Lemonade, or any OpenAI-compatible `local` server): easy tasks
+# only, and only when the owner turns them on.
+LOCAL_CFG="$(local_configured_summary)"
 if ! local_on; then
-  echo "local  : off (the owner turns local workers on with LOCAL_WORKERS=on; easy tasks only)"
+  if [ -n "$LOCAL_CFG" ]; then
+    echo "local  : off (configured: $LOCAL_CFG; turn on with LOCAL_WORKERS=on; easy tasks only)"
+  else
+    echo "local  : off (the owner turns local workers on with LOCAL_WORKERS=on; easy tasks only)"
+  fi
+elif [ -z "$LOCAL_CFG" ]; then
+  echo "local  : NO MODEL SET (name one with OLLAMA_MODEL, LMSTUDIO_MODEL, LEMONADE_MODEL or LOCAL_MODEL)"
 else
-  # The harness drives every local server (LOCAL_HARNESS: codex, qwen or opencode).
-  if ! local_harness_ok; then harness=""; hnote="LOCAL_HARNESS is '$LOCAL_HARNESS'; it must be codex, qwen or opencode"
+  # The harness drives every local server (LOCAL_HARNESS: opencode, qwen or codex).
+  if ! local_harness_ok; then harness=""; hnote="LOCAL_HARNESS is '$LOCAL_HARNESS'; it must be opencode, qwen or codex"
   elif ! command -v "$LOCAL_HARNESS" >/dev/null 2>&1; then harness=""; hnote="$LOCAL_HARNESS (LOCAL_HARNESS) is not on PATH"
-  else harness="$LOCAL_HARNESS $(run_deadline 30 "$LOCAL_HARNESS" --version 2>/dev/null | tail -1 | sed 's/^codex-cli //')"; fi
-  for r in $LOCAL_RUNNERS; do
-    m="$(worker_models "$r")"; u="$(local_url "$r")"
-    if [ -z "$m" ]; then
-      echo "$(printf '%-7s' "$r"): not used, no model named ($(printf '%s' "$r" | tr '[:lower:]' '[:upper:]')_MODEL)"
-    elif [ -z "$harness" ]; then
-      echo "$(printf '%-7s' "$r"): DOWN, $hnote"
-    elif ! curl -s -m 5 "$u/models" >"$T/$r.json" 2>/dev/null; then
-      echo "$(printf '%-7s' "$r"): DOWN, no server answers at $u (start it, or set $(printf '%s' "$r" | tr '[:lower:]' '[:upper:]')_URL)"
-    elif ! grep -qF "\"$m\"" "$T/$r.json"; then
-      echo "$(printf '%-7s' "$r"): MODEL NOT LISTED: $m is not served at $u (load or pull it; never substitute)"
+  else harness="$LOCAL_HARNESS $(run_deadline 30 "$LOCAL_HARNESS" --version </dev/null 2>/dev/null | tail -1 | sed 's/^codex-cli //; s/^opencode //')"; fi
+  local_ready() {  # local_ready <log> <lhome>: checks that the model's reply itself is READY
+    if [ "$LOCAL_HARNESS" = codex ]; then
+      [ -f "$2/last.md" ] && tr -d '\r' < "$2/last.md" | grep -qiE '^[[:space:]]*ready[.!]?[[:space:]]*$'
     else
-      ctx=""
-      if [ "$r" = ollama ]; then  # Ollama reports the context of a loaded model; a harness's first request is 3-15k tokens
-        ctx="$(curl -s -m 5 "${u%/v1}/api/ps" 2>/dev/null | tr ',' '\n' | awk -v n="\"name\":\"$m\"" '
-          index($0, "\"name\":\"") { f = index($0, n) > 0 }
-          f && /"context_length":/ { gsub(/[^0-9]/, ""); print; exit }')"
-        if [ -z "$ctx" ]; then ctx="; context not known until the model is loaded"
-        elif [ "$ctx" -lt 32768 ]; then ctx="; CONTEXT SMALL: $ctx tokens (a worker needs 32768 or more; set OLLAMA_CONTEXT_LENGTH)"
-        else ctx="; context $ctx tokens"; fi
-      fi
-      echo "$(printf '%-7s' "$r"): ok, $m at $u$ctx; driven by $harness; easy tasks only"
+      local esc; esc="$(printf '\033')"
+      LC_ALL=C tr '\r' '\n' < "$1" \
+        | LC_ALL=C sed -E "s/${esc}\\[[0-9;]*[A-Za-z]//g; s/^[[:space:]]*>[^[:cntrl:]]*worker[[:space:]]*//" \
+        | grep -qiE '^[[:space:]]*ready[.!]?[[:space:]]*$'
     fi
+  }
+  for r in $LOCAL_RUNNERS; do
+    m="$(worker_models "$r")"; [ -n "$m" ] || continue
+    u="$(local_url "$r")"
+    if [ -z "$harness" ]; then
+      echo "$(printf '%-7s' "$r"): DOWN, $hnote"
+      continue
+    fi
+    probe="$(local_probe "$r")"
+    case "$probe" in
+      DOWN*)
+        why="${probe#DOWN }"
+        echo "$(printf '%-7s' "$r"): DOWN, $why (start it, check LOCAL_API_KEY, or set $(printf '%s' "$r" | tr '[:lower:]' '[:upper:]')_URL)" ;;
+      NOTLISTED*)
+        echo "$(printf '%-7s' "$r"): MODEL NOT LISTED: $m is not served at $u (load or pull it; never substitute)" ;;
+      OK*)
+        ctx=""; case "$probe" in "OK "*) ctx="${probe#OK }" ;; esac
+        if [ -z "$ctx" ]; then
+          if [ "$r" = ollama ]; then cnote="; context not known until the model is loaded"
+          else cnote=""; fi
+        elif [ "$ctx" -lt 32768 ]; then
+          cnote="; CONTEXT SMALL: $ctx tokens (a worker needs 32768 or more)"
+        else
+          cnote="; context $ctx tokens"
+        fi
+        if [ -z "$LIVE" ]; then
+          echo "$(printf '%-7s' "$r"): ok, $m at $u$cnote; driven by $harness; easy tasks only"
+        else
+          mkdir -p "$T/localws"
+          # Codex on Windows refuses a CODEX_HOME inside %TEMP%, so its throwaway home goes under ~/.cache.
+          if [ "$LOCAL_HARNESS" = codex ]; then
+            [ -n "$CACHE_TMP" ] || { mkdir -p "$HOME/.cache" && CACHE_TMP="$(mktemp -d "$HOME/.cache/bwa-preflight.XXXXXX")"; }
+            lhome="$CACHE_TMP/$r"
+          else
+            lhome="$T/lhome-$r"
+          fi
+          if printf 'Reply with the single word READY. Use no tools.' \
+               | run_local_harness readonly 180 "$r" "$m" "$T/localws" "" "$lhome" "preflight" >"$T/$r-live.log" 2>&1 \
+             && local_ready "$T/$r-live.log" "$lhome"; then
+            echo "$(printf '%-7s' "$r"): ok, $m at $u$cnote; driven by $harness; easy tasks only; answered"
+          else
+            hint=""
+            if [ "$LOCAL_HARNESS" = codex ] && grep -qiE "404|/responses|stream closed before response" "$T/$r-live.log" 2>/dev/null; then
+              hint=" (Codex requires /responses; set LOCAL_HARNESS=opencode or qwen for Chat Completions servers)"
+            fi
+            echo "$(printf '%-7s' "$r"): DOWN, $m at $u$cnote; driven by $harness; DID NOT ANSWER$hint: $(tail -c 240 "$T/$r-live.log" | tr '\n\r' '  ')"
+          fi
+          rm -rf "$lhome" 2>/dev/null || (sleep 1; rm -rf "$lhome" 2>/dev/null) || true
+        fi ;;
+    esac
   done
 fi

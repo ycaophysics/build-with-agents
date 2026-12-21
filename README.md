@@ -24,7 +24,7 @@ Every rule the lead follows is in [SKILL.md](SKILL.md).
 - Claude Code.
 - Python 3, for the allowance check and for writing worker briefs (`python3`, or `python` on Windows).
 - quota-cli for the allowance check. The installer installs it (see below).
-- Optional: the Codex CLI, cursor-agent (Cursor's CLI, which is the Grok CLI since December 2026) and agy as reviewers and outside workers; Claude Code's own CLI (`claude -p`) for the Fable review seat; Node.js for the agy review guard; Hermes as a second source for agy's allowance; a local model server (Ollama, LM Studio or Lemonade) with the Codex CLI, Qwen Code or OpenCode to drive it, for easy tasks. A missing tool is reported, and the build goes on without it.
+- Optional: the Codex CLI, cursor-agent (Cursor's CLI, which is the Grok CLI since December 2026) and agy as reviewers and outside workers; Claude Code's own CLI (`claude -p`) for the Fable review seat; Node.js for the agy review guard; Hermes as a second source for agy's allowance; a local model server (Ollama, LM Studio, Lemonade, or any OpenAI-compatible server such as `llama.cpp`, vLLM, SGLang or `loom-serve`) with OpenCode, Qwen Code or the Codex CLI to drive it, for easy tasks. A missing tool is reported, and the build goes on without it.
 
 ## Install
 
@@ -144,17 +144,17 @@ Since December 2026, `cursor-agent` starts the Grok CLI (`cursor-agent --version
 
 ### Local models
 
-A model on your own machine can take easy tasks, at no cost in allowance. This is off until you turn it on with `LOCAL_WORKERS=on` in `local.env`, or by telling the lead to use local models. You also name the model for each server (`OLLAMA_MODEL`, `LMSTUDIO_MODEL`, `LEMONADE_MODEL`); a server with no model named is not used, and the lead never picks one.
+A model on your own machine can take easy tasks, at no cost in allowance. This is off until you turn it on with `LOCAL_WORKERS=on` in `local.env`, or by telling the lead to use local models. You also name the model for the server you run (`OLLAMA_MODEL`, `LMSTUDIO_MODEL`, `LEMONADE_MODEL`, or `LOCAL_MODEL` for any other OpenAI-compatible `/v1` server such as `llama.cpp`'s `llama-server`, vLLM, SGLang or `loom-serve`); a server with no model named is not used, and the lead never picks one. Name at most one server per GPU, so two servers do not compete for the same memory.
 
 - Only easy tasks. `dispatch.sh` refuses a brief without a `Tier: easy` line.
 - The local model is tried first. Anything but `PASS` sends the task straight to the Claude Sonnet worker, with no second local attempt.
 - One task per server at a time, since a server shares one machine's memory.
 
-A harness drives the model: the Codex CLI (`LOCAL_HARNESS=codex`, the default), through the server's Responses endpoint, or Qwen Code (`LOCAL_HARNESS=qwen`) or OpenCode (`LOCAL_HARNESS=opencode`), through its Chat Completions endpoint. Each one runs with a settings folder of its own, made fresh for each task, never your `~/.codex`, `~/.qwen` or `~/.config/opencode`. Your own settings would bring along skills, MCP servers and memories: Codex with a full `~/.codex` once sent a 137,599-token request, more than a small model's context holds. The repo's `AGENTS.md` still applies. OpenCode does not load a repo `opencode.json`, so that file cannot send the task to another provider, and its web search and web fetch tools are off. The server's context must hold the harness's first request (3,000 to 15,000 tokens) plus the work; `preflight.sh` shows Ollama's context and flags anything under 32,768.
+A harness drives the model: OpenCode (`LOCAL_HARNESS=opencode`, supporting both OpenCode 1.x and 2.x with `--standalone`) or Qwen Code (`LOCAL_HARNESS=qwen`), through the server's Chat Completions endpoint, or the Codex CLI (`LOCAL_HARNESS=codex`), through its Responses endpoint. When `LOCAL_HARNESS` is not set, the first of `opencode`, `qwen` and `codex` on your `PATH` is used. OpenCode and Qwen Code work with every OpenAI-compatible local server; recent Codex CLI releases (`0.178+`) removed Chat Completions support and require `/responses` (supported by Ollama and LM Studio, not by most standalone `/v1/chat/completions` servers or Lemonade's cloud proxy). Each harness runs with a temporary, isolated settings folder made fresh for each task and removed afterwards, never your `~/.codex`, `~/.qwen` or `~/.config/opencode` (nor OpenCode v2's background service or external skills, nor a repository's `.qwen` or `opencode.json`), and `LOCAL_API_KEY` is passed only through environment variables rather than written into configuration files or CLI arguments. Your own settings would bring along skills, MCP servers and memories: Codex with a full `~/.codex` once sent a 137,599-token request, more than a small model's context holds. Workers still read the repository's `CLAUDE.md` and `AGENTS.md` as their brief instructs. OpenCode's subagent, skill, web search and web fetch tools are off, and in OpenCode v2 the model's `limit` (`context` and `output`) is sized from the server's reported context (preferring loaded context over maximum context, or `LOCAL_CONTEXT` and `LOCAL_MAX_OUTPUT`) so a 128K server does not compact early and a 32K server is not sent an oversized output limit. The server's context must hold the harness's first request (3,000 to 15,000 tokens) plus the work; `preflight.sh` checks context when the server reports it (Ollama's `/api/ps`, LM Studio's `/api/v0/models`, or `/models`) and flags anything under 32,768.
 
 A local model does not know its own name, and its harness tells it that it is Codex, Qwen or OpenCode, so `dispatch.sh` gives it the exact `Co-Authored-By:` line for its commits.
 
-Tested on Windows on 2026-11-17, with `qwen3.8:27b` on Ollama (context 262,144 tokens). Three easy tasks each passed with Codex and with Qwen Code, and the commits and file bytes were right: a file with given text, a constant that passes a given check, and a test written from a given table. Qwen Code took 1:12 to 2:21 a task; Codex took 1:41 to 3:13. Codex runs its shell commands through Windows PowerShell 5.1, which broke the quoting of a `python -c` check and cost it a few retries; Qwen Code had no failed tool calls. Qwen Code sends more tokens: its first request is about 13,000 tokens and is sent again with every turn. OpenCode 1.19.6 resolves the named model from a fresh config and ignores a project `opencode.json`; it has not run those tasks. LM Studio and Lemonade are untested (see [TODOS.md](TODOS.md)).
+Tested on Windows with `qwen3.8:27b` on Ollama (Codex and Qwen Code, 2026-11-17) and with `Qwen/Qwen4-35B-A3B` on a direct OpenAI-compatible server (`loom-serve`, `:8080/v1`) and Lemonade (`:13305/api/v1`) driven by OpenCode v2 (`2.5.1`) and Qwen Code (`0.27.4`) (2026-12-20). LM Studio has only had its preflight checked (see [TODOS.md](TODOS.md)).
 
 ### Allowance check
 
@@ -223,7 +223,7 @@ The report covers what now works (with screenshots for screen changes), every ch
 
 ### Runner checks and deadlines
 
-[bin/preflight.sh](bin/preflight.sh) prints one line per runner: whether it is installed and logged in, its version (for Cursor, whether it is the Grok CLI), and whether every model in the roster is available to it. When local models are on, it adds one line per server: whether it answers and lists the named model, which harness drives it and its version, and (for Ollama) the context the model is loaded with. It also says when agy's copy of the skill is out of date. With `--live` it also asks each reviewer model, `claude -p`, and Cursor's Opus and Fable for one word, which takes two to four minutes; a Cursor model that is out of its monthly allowance answers at once and costs nothing. A runner that is down is marked in `status.md` and routed around.
+[bin/preflight.sh](bin/preflight.sh) prints one line per runner: whether it is installed and logged in, its version (for Cursor, whether it is the Grok CLI), and whether every model in the roster is available to it. When local models are on, it adds one line per configured server: whether it answers and lists the named model, which harness drives it and its version, and the context window when the server reports it. It also says when agy's copy of the skill is out of date. With `--live` it also asks each reviewer model, `claude -p`, Cursor's Opus and Fable, and each enabled local server for one word, which takes two to four minutes; a Cursor model that is out of its monthly allowance answers at once and costs nothing. A runner that is down is marked in `status.md` and routed around.
 
 Every outside call has a deadline. GNU `timeout` is not used: on Windows it often stops only the wrapper and leaves agy, Node or Codex running, and macOS does not have it. [bin/deadline.sh](bin/deadline.sh) stops the whole process tree instead. Under Git Bash it uses `taskkill`. On Linux and macOS it starts each call in a process group of its own and stops the group. Linux does this with `setsid`; macOS has no `setsid`, so it uses the Perl that ships with macOS.
 
@@ -254,11 +254,14 @@ Local models are set the same way, from the environment or `local.env`:
 | Setting | Default | What it does |
 |---|---|---|
 | `LOCAL_WORKERS` | `off` | `on` lets local models take easy tasks |
-| `LOCAL_HARNESS` | `codex` | `codex`, `qwen` or `opencode`: the program that drives every local model |
-| `OLLAMA_MODEL`, `LMSTUDIO_MODEL`, `LEMONADE_MODEL` | none | The model each server runs, exactly as it lists it at `<url>/models`, for example `qwen3.8:27b`. A server with none is not used |
+| `LOCAL_HARNESS` | first of `opencode`, `qwen`, `codex` on `PATH` | `opencode`, `qwen` or `codex`: the program that drives every local model |
+| `OLLAMA_MODEL`, `LMSTUDIO_MODEL`, `LEMONADE_MODEL`, `LOCAL_MODEL` | none | The model each server runs, exactly as it lists it at `<url>/models`, for example `qwen3.8:27b` or `Qwen/Qwen4-35B-A3B`. A server with none is not used |
 | `OLLAMA_URL` | `http://localhost:11434/v1` | Ollama's OpenAI-compatible address |
 | `LMSTUDIO_URL` | `http://localhost:1234/v1` | LM Studio's |
 | `LEMONADE_URL` | `http://localhost:13305/api/v1` | Lemonade's |
+| `LOCAL_URL` | `http://localhost:8080/v1` | Any other OpenAI-compatible local server (`llama.cpp`, vLLM, SGLang, `loom-serve`) |
+| `LOCAL_API_KEY` | `local` | API key sent to the local server (keeps a real `OPENAI_API_KEY` from being sent) |
+| `LOCAL_CONTEXT`, `LOCAL_MAX_OUTPUT` | from server, or `131072` / `min(32768, context/4)` | Context and max output token limits passed to OpenCode v2 |
 
 The other scripts read these environment variables:
 
