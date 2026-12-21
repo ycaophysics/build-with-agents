@@ -165,7 +165,7 @@ if [ -e "$AGY" ]; then
     echo "agy    : NO MODEL LIST ($(tail -c 200 "$T/agy.txt" | tr '\n' ' ')). The owner opens agy once and signs in"
   else
     rmiss="$(listed "$T/agy.txt" "$CARBON_REVIEW_MODEL")"
-    miss="$(listed "$T/agy.txt" "$AGY_OPUS_MODEL" "$AGY_CARBON_MODEL" "$AGY_CARBON_HIGH_MODEL" "$AGY_EASY_MODEL" "$AGY_NEON_MODEL")"
+    miss="$(listed "$T/agy.txt" "$AGY_OPUS_MODEL" "$AGY_SONNET_MODEL" "$AGY_CARBON_MODEL" "$AGY_CARBON_HIGH_MODEL" "$AGY_NEON_MODEL" "$AGY_EASY_MODEL")"
     line="agy    : ok, $(run_deadline 30 "$AGY" --version 2>/dev/null | head -1); review model $CARBON_REVIEW_MODEL"
     [ -n "$rmiss" ] && line="$line; REVIEW MODEL NOT LISTED:$rmiss (the Carbon reviewer is unavailable; do not replace it with another model)"
     [ -n "$miss" ] && line="$line; WORKER MODEL NOT LISTED:$miss (skip that entry on its tier's list and tell the owner; never substitute)"

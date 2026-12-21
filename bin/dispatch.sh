@@ -21,9 +21,9 @@
 #   <build>/logs/<task>.verdict    the single word PASS or FAIL
 # The full transcript goes to <build>/logs/<task>-<stamp>.log and is never read whole.
 #
-# The deadline comes from the brief's "Tier:" line: hard 90 minutes, medium 60, easy 40 (the
-# owner's numbers, 2026-12-02; runs that passed took 39 to 88 minutes). DISPATCH_TIMEOUT, in
-# seconds, overrides all three. An agy worker still running DISPATCH_DONE_GRACE seconds (default
+# The deadline comes from the brief's "Tier:" line: extra-hard 120 minutes, hard 90, medium 60,
+# easy 40. DISPATCH_TIMEOUT, in seconds, overrides all four. An agy worker still running
+# DISPATCH_DONE_GRACE seconds (default
 # 180) after its report and verdict stopped changing, with nothing new in its log either, is
 # stopped then, and its line says so: agy sat idle after finishing ("waiting for 1 background
 # task", 2026-12-02) until its deadline. No other runner has been seen doing that.
@@ -97,12 +97,14 @@ elif ! roster_has "$ALLOWED" "$MODEL"; then
   exit 2
 fi
 [ -f "$BRIEF" ] || { echo "$TASK $RUNNER NOBRIEF $BRIEF does not exist" >&2; exit 2; }
-# The first word of the brief's "Tier:" line: easy, medium or hard.
-TIER="$(grep -iE '^Tier:' "$BRIEF" | head -1 | sed -E 's/^[Tt][Ii][Ee][Rr]:[[:space:]]*//; s/[^A-Za-z].*$//' | tr '[:upper:]' '[:lower:]')"
+# The brief's "Tier:" line: easy, medium, hard or extra-hard ("extra hard" is accepted too).
+TIER="$(grep -iE '^Tier:' "$BRIEF" | head -1 \
+  | sed -E 's/^[Tt][Ii][Ee][Rr]:[[:space:]]*//; s/[[:space:]]+$//; s/^([Ee][Xx][Tt][Rr][Aa])[[:space:]_-]([Hh][Aa][Rr][Dd])$/\1-\2/' \
+  | tr '[:upper:]' '[:lower:]')"
 if [ -n "$IS_LOCAL" ] && [ "$TIER" != easy ]; then
   echo "$TASK $RUNNER NOTEASY local models take only easy tasks, and the brief has no 'Tier: easy' line" >&2; exit 2
 fi
-case "$TIER" in hard) DEF_TIMEOUT=5400 ;; easy) DEF_TIMEOUT=2400 ;; *) DEF_TIMEOUT=3600 ;; esac
+case "$TIER" in extra-hard) DEF_TIMEOUT=7200 ;; hard) DEF_TIMEOUT=5400 ;; easy) DEF_TIMEOUT=2400 ;; *) DEF_TIMEOUT=3600 ;; esac
 TIMEOUT="${DISPATCH_TIMEOUT:-$DEF_TIMEOUT}"
 case "$RUNNER" in
   claude|codex) command -v "$RUNNER" >/dev/null 2>&1 || { echo "$TASK $RUNNER NORUNNER $RUNNER is not on PATH" >&2; exit 2; } ;;

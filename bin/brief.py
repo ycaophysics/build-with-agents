@@ -12,7 +12,8 @@ It reads three files:
                                         two are bullet lines ("- ...") and may run over several lines;
                                         write "none" for either when the repo has none.
     <build>/briefs/<task>.task.md       the task: it opens with a "Summary:" line and a "Tier:" line
-                                        (easy, medium or hard, alone), then the task section (what to
+                                        (easy, medium, hard or extra-hard, alone; "extra hard" is
+                                        normalized to extra-hard), then the task section (what to
                                         build, the files it owns, the plan sections that bind it, the
                                         decisions already made, what not to touch, the exact
                                         verification commands)
@@ -24,7 +25,7 @@ in place of _build.md, for a build that changes two repositories (one values fil
 Leads wrote this by hand in five builds (compose.py, make-brief.sh, _fill.py, mkbrief.sh), and a
 brief with an unfilled placeholder reaches a worker as an instruction it cannot follow. So nothing
 is written, and the exit code is 2, when a value is missing, the opening lines are not a Summary and
-a single-word Tier, or a placeholder is left: any <NAME> in the rules, and in the task section a
+a valid Tier, or a placeholder is left: any <NAME> in the rules, and in the task section a
 draft one with a separator, such as <SOME_PATH> or <ONE-LINE SUMMARY>. The template's own names
 (<WORKTREE>, <BUILD>, <TASK> and so on) are filled in the task section too, and code such as
 Option<UUID> there is left alone.
@@ -82,7 +83,7 @@ def header(task_text: str):
         if m and summary is None:
             summary = m.group(1).strip()
         elif t and tier is None:
-            tier = t.group(1).lower()
+            tier = re.sub(r"^extra[\s_-]hard$", "extra-hard", t.group(1).strip().lower())
         else:
             break
         i += 1
@@ -120,8 +121,8 @@ def main(argv: list) -> int:
     summary, tier, body = header(task_text)
     if not summary:
         return fail(f"{task}.task.md does not open with a 'Summary:' line")
-    if tier not in ("easy", "medium", "hard"):
-        return fail(f"{task}.task.md needs a 'Tier:' line near its top that says only easy, medium or hard")
+    if tier not in ("easy", "medium", "hard", "extra-hard"):
+        return fail(f"{task}.task.md needs a 'Tier:' line near its top that says only easy, medium, hard or extra-hard")
     if not body.strip():
         return fail(f"{task}.task.md has no task section after its Summary and Tier lines")
 

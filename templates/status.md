@@ -13,15 +13,15 @@ Started: <YYYY-MM-DD HH:MM> by <LEAD AND MODEL>.
 
 | Runner | Model | State | Since | Allowance left (usage.py line and time checked) |
 |---|---|---|---|---|
-| Claude subagent | claude-opus-5-5, high | up | | <claude line> |
-| Claude subagent, easy | claude-sonnet-5-5, high | up | | (same line) |
-| Claude subagent, a hard task's step up | claude-fable-5-2, high | up | | (same line) |
-| codex (review) | gpt-6.2-sol, xhigh | <up / logged out / down> | | <codex line> |
+| Claude subagent (extra-hard) | claude-fable-5-2, high | up | | <claude line> |
+| Claude subagent (hard) | claude-opus-5-5, high | up | | (same line) |
+| Claude subagent (medium, easy) | claude-sonnet-5-5, high | up | | (same line) |
+| codex (Sol review; Astra/Sol workers) | gpt-6.2-sol (review, medium/easy), gpt-6.3-astra (extra-hard/hard), xhigh | <up / logged out / down> | | <codex line> |
 | fable (review, Codex's seat when Codex is out) | claude-fable-5-2, high | <claude -p answered / did not> | | (the claude line) |
 | cursor (review; Grok workers) | grok-4.7[context=256k,reasoning_effort=xhigh,fast=false] | | | <cursor line> |
 | cursor Opus and Fable (workers) | claude-opus-5-5-high, claude-fable-5-2-high | <up / out until ...> | | not in usage.py: preflight --live |
-| agy Carbon (review; Gemini workers) | gemini-4-carbon-high | | | <agy-gemini line> |
-| agy Opus (worker, when Claude is out) | claude-opus-5-5-high | | | <agy-claude line> |
+| agy Gemini (Carbon review; Carbon/Neon/Helium workers) | gemini-4-carbon-high (review, extra-hard), gemini-4-carbon-medium (hard), gemini-4-neon-high (medium), gemini-helium-high (easy) | | | <agy-gemini line> |
+| agy Opus and Sonnet (workers, when Claude is out) | claude-opus-5-5-high, claude-sonnet-5-5-high | | | <agy-claude line> |
 | Local (easy only; <on / off>) | <ollama / lmstudio / lemonade / local and the model the owner named> | | | none: runs on the owner's machine |
 
 ## Owner answers during the build

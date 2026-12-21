@@ -82,7 +82,7 @@ Otherwise your final message is the report.
 
 # Your task: <TASK> — <ONE-LINE SUMMARY>
 
-Tier: <easy | medium | hard>
+Tier: <easy | medium | hard | extra-hard>
 
 <TASK SECTION: what to build, the files it owns, the plan sections that bind it, the decisions
 already made, what not to touch, and the exact verification commands that must pass>

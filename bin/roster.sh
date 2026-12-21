@@ -37,7 +37,7 @@ CODEX_REVIEW_EFFORT="${CODEX_REVIEW_EFFORT:-xhigh}"
 # argument: grok-4.7[context=256k|500k,reasoning_effort=low|medium|high|xhigh,fast=true|false].
 # These seats use 256k. 500k costs more. Both configurations below answered on 2026-12-16.
 CURSOR_REVIEW_MODEL="${CURSOR_REVIEW_MODEL:-grok-4.7[context=256k,reasoning_effort=xhigh,fast=false]}"   # extra high, fast=false
-CARBON_REVIEW_MODEL="${CARBON_REVIEW_MODEL:-gemini-4-carbon-high}"    # agy's reviewer; high for reviews, medium for work; Argon no longer used (owner, 2026-11-10)
+CARBON_REVIEW_MODEL="${CARBON_REVIEW_MODEL:-gemini-4-carbon-high}"    # agy's reviewer (also extra-hard's 2nd fallback, and hard when named); Argon no longer used (owner, 2026-11-10)
 # Codex's seat when Codex is rate limited or LOW (owner, 2026-11-24: "Review with Fable subagent if
 # Codex is out"). review.sh runs it as the reviewer "fable": claude -p, plan mode, read tools only.
 FABLE_REVIEW_MODEL="${FABLE_REVIEW_MODEL:-claude-fable-5-2}"
@@ -53,24 +53,26 @@ if _never_a_reviewer "$FABLE_REVIEW_MODEL"; then FABLE_REVIEW_MODEL="claude-fabl
 if [ "$(printf '%s' "$CODEX_REVIEW_EFFORT" | tr '[:upper:]' '[:lower:]')" = auto ]; then CODEX_REVIEW_EFFORT="xhigh"; fi
 if [ "$(printf '%s' "$FABLE_REVIEW_EFFORT" | tr '[:upper:]' '[:lower:]')" = auto ]; then FABLE_REVIEW_EFFORT="high"; fi
 
-# Workers (owner, 2026-11-12). No fallback list holds two models on the same usage.py line: a line
-# that is rate limited or LOW is marked down as a whole, so a second model on it would never be
-# tried (agy has two lines, agy-claude and agy-gemini). "Never astra" above is a reviewer rule;
-# Astra is a hard task's last fallback.
-CLAUDE_WORKER_MODEL="claude-opus-5-5"            # Claude subagent (opus-high), effort high: hard and medium
-CLAUDE_EASY_MODEL="claude-sonnet-5-5"            # Claude subagent for easy tasks, effort high
-CLAUDE_STEPUP_MODEL="claude-fable-5-2"           # a hard task still blocked after its follow-up, effort high
-CURSOR_FABLE_MODEL="claude-fable-5-2-high"       # that step-up when Claude is out
-AGY_OPUS_MODEL="claude-opus-5-5-high"            # hard: 1st fallback, the same Opus 5.5 on the Antigravity plan
-CURSOR_OPUS_MODEL="claude-opus-5-5-high"         # hard: 2nd fallback; medium: 3rd. Opus 5.5 on Cursor's plan
-AGY_CARBON_MODEL="gemini-4-carbon-medium"        # medium: 1st fallback; hard: 3rd. High is too slow for work
-AGY_CARBON_HIGH_MODEL="gemini-4-carbon-high"     # hard, only when the owner names it (2026-11-17: "Hard work goes to agy carbon high")
-CODEX_HARD_MODEL="gpt-6.3-astra"                 # hard: 4th fallback
-CODEX_WORKER_MODEL="gpt-6.2-sol"                 # medium: 2nd fallback; easy: 3rd
+# Workers across four tiers: easy, medium, hard and extra-hard (owner, 2026-12-21). No fallback
+# list holds two models on the same usage.py line: a line that is rate limited or LOW is marked down
+# as a whole, so a second model on it would never be tried (agy has two lines, agy-claude and
+# agy-gemini; Cursor's Opus and Fable have a monthly API allowance apart from Grok). "Never astra"
+# above is a reviewer rule; Astra is extra-hard's 1st fallback and hard's 4th fallback.
+CLAUDE_STEPUP_MODEL="claude-fable-5-2"           # extra-hard primary (and a hard task's step up), effort high
+CLAUDE_WORKER_MODEL="claude-opus-5-5"            # hard primary (opus-high), effort high
+CLAUDE_EASY_MODEL="claude-sonnet-5-5"            # medium and easy primary, effort high
+CURSOR_FABLE_MODEL="claude-fable-5-2-high"       # extra-hard: 3rd fallback (Cursor's API allowance)
+AGY_OPUS_MODEL="claude-opus-5-5-high"            # hard: 1st fallback; extra-hard: 4th fallback (agy-claude)
+AGY_SONNET_MODEL="claude-sonnet-5-5-high"        # medium: 3rd fallback; easy: 3rd fallback (agy-claude)
+CURSOR_OPUS_MODEL="claude-opus-5-5-high"         # hard: 2nd fallback; medium: 4th fallback (Cursor's API allowance)
+AGY_CARBON_HIGH_MODEL="gemini-4-carbon-high"     # extra-hard: 2nd fallback; hard: 1st when named by the owner (agy-gemini)
+AGY_CARBON_MODEL="gemini-4-carbon-medium"        # hard: 3rd fallback (agy-gemini)
+AGY_NEON_MODEL="gemini-4-neon-high"              # medium: 1st fallback (agy-gemini)
+AGY_EASY_MODEL="gemini-helium-high"              # easy: 2nd fallback, and quick easy jobs directly (agy-gemini; owner, 2026-12-21)
+CODEX_HARD_MODEL="gpt-6.3-astra"                 # extra-hard: 1st fallback; hard: 4th fallback
+CODEX_WORKER_MODEL="gpt-6.2-sol"                 # medium: 2nd fallback; easy: 4th fallback
 CODEX_WORKER_EFFORT="xhigh"                      # every codex worker; dispatch.sh passes it
 CURSOR_EASY_MODEL="grok-4.7[context=256k,reasoning_effort=high,fast=true]"    # easy: 1st fallback. high, fast (owner, 2026-12-09)
-AGY_EASY_MODEL="gemini-helium-high"       # easy: 2nd fallback; Helium replaced Hydrogen (owner, 2026-12-21)
-AGY_NEON_MODEL="gemini-4-neon-high"       # easier, quicker tasks (owner, 2026-12-02: "Easier quicker tasks can be deployed to gemini 4 neon high")
 # Cursor bills its API models (Opus and Fable here) from a monthly allowance of their own, apart
 # from Grok: on 2026-12-16 both answered "You've hit your usage limit ... your monthly cycle ends
 # on 12/21/2026" while Grok answered. A rate limit on one of them marks down only those two.
@@ -410,7 +412,7 @@ EOF
 worker_models() {  # worker_models <claude|agy|cursor|codex|ollama|lmstudio|lemonade|local>
   case "$1" in
     claude) echo "$CLAUDE_WORKER_MODEL $CLAUDE_EASY_MODEL $CLAUDE_STEPUP_MODEL" ;;
-    agy)    echo "$AGY_OPUS_MODEL $AGY_CARBON_MODEL $AGY_CARBON_HIGH_MODEL $AGY_EASY_MODEL $AGY_NEON_MODEL" ;;
+    agy)    echo "$AGY_OPUS_MODEL $AGY_SONNET_MODEL $AGY_CARBON_MODEL $AGY_CARBON_HIGH_MODEL $AGY_NEON_MODEL $AGY_EASY_MODEL" ;;
     cursor) echo "$CURSOR_OPUS_MODEL $CURSOR_FABLE_MODEL $CURSOR_EASY_MODEL" ;;
     codex)  echo "$CODEX_HARD_MODEL $CODEX_WORKER_MODEL" ;;
     ollama)   echo "$OLLAMA_MODEL" ;;
