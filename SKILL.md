@@ -5,9 +5,11 @@ description: |
   in a worktree (routed across Claude subagents, Antigravity agy (Opus, Sonnet, Gemini 4 Carbon,
   Gemini 4 Neon and Gemini Helium), Codex and Cursor's Grok CLI by subscription-weighted headroom
   when outside workers are allowed, or Claude subagents alone when not), and Codex, Cursor and agy
-  Gemini 4 Carbon review each milestone read-only at the same time. It checks each runner's
-  subscription size and remaining allowance, makes the highest-capacity subscribed pool the primary
-  worker, and routes around any pool that is nearly out.
+  Gemini 4 Carbon review each milestone read-only at the same time. For model-related research and
+  AI model work (CLAUDE_POLICY: avoid / NO_CLAUDE=1), every Claude seat across lead, workers and
+  reviewers is excluded and non-Claude pools run the build. It checks each runner's subscription
+  size and remaining allowance, makes the highest-capacity subscribed pool the primary worker, and
+  routes around any pool that is nearly out.
   It runs from setup to the final report without stopping to wait for the owner.
   Use when the owner says "build this", "implement this plan", "run the build", "start the build",
   "/build-with-agents <plan>", or pastes a plan or build prompt and asks for it to be implemented
@@ -56,6 +58,33 @@ the plan (and any notes). `<SKILL>` below means this skill's folder,
   work goes to agy carbon high", a reset that is coming) hold for this build only. Write each,
   verbatim where short, under "Owner answers during the build" in `status.md`.
 - `resume <folder>`: go to **Resume** below.
+- **Model-related research and AI model work (`CLAUDE_POLICY: avoid`, owner 2026-12-21).**
+  Anthropic's Usage Policy and Terms of Service prohibit using Claude (Claude Code, `claude -p`, API
+  or Claude models in third-party harnesses) to develop, train, fine-tune or distill competing AI/ML
+  models or harvest synthetic training or reasoning data, and Anthropic's December 2026 AI-research
+  safeguards ("Expanding our safeguards on AI research") block or downgrade LLM pretraining and
+  foundational model R&D (pretraining data processing, tokenizers, model architectures, optimizers,
+  scaling laws and compute multipliers) while capping public Claude models' AI-R&D capabilities from
+  Fable 5.2 onward. Set `CLAUDE_POLICY` to `avoid` (`NO_CLAUDE=1`) whenever:
+  1. the plan, repository or request researches, designs, pretrains, trains, fine-tunes,
+     post-trains (SFT, RL, DPO), distills, quantizes, serves, routes, benchmarks or evaluates
+     AI/ML/LLM models, generates or curates model-training or evaluation datasets or traces, or
+     works on tokenizers, model architectures, optimizers, scaling laws or model inference
+     servers/harnesses; or
+  2. `NO_CLAUDE=1` (or `on`) is set in the environment or `<SKILL>/local.env`, or the owner asks to
+     avoid Claude.
+  Ordinary application, web, UI, database, DevOps or domain software unrelated to researching,
+  training, distilling, serving or benchmarking AI models (such as financial trading rules,
+  orders/accounting, CRUD screens or business workflows) uses `CLAUDE_POLICY: allow` unless the
+  owner asks to avoid Claude. When a plan is borderline or mixes product code with model research,
+  training, distillation or model evaluation, choose `avoid`, record it under "Lead's choices" in
+  `status.md`, and never guess `allow` for work Anthropic's policies restrict.
+  **If `CLAUDE_POLICY` is `avoid` and this lead session is running on a Claude model** (Claude Code,
+  or `agy` or `cursor` running a `claude-*` model), **stop before setup**: create no worktree, write
+  no briefs and dispatch no tasks from a Claude lead. Tell the owner in plain English why Claude is
+  excluded for model-related work, and give one pasteable command to start the build under a
+  non-Claude lead (`codex` `gpt-6.3-astra`, `agy` `gemini-4-carbon-high`, or `cursor-agent` Grok
+  4.7) with `NO_CLAUDE=1` (see **When Codex is the lead**).
 - If the owner asked only for a plan or a prompt, stop: this skill builds. Give the prompt inline
   as one pasteable block instead.
 - Owner decisions the plan leaves open: make a choice for each as section 6 says, send them all in
@@ -65,27 +94,27 @@ the plan (and any notes). `<SKILL>` below means this skill's folder,
 
 | Seat | Pool | Runner | Model | Started by |
 |---|---|---|---|---|
-| Lead | `claude` | this Claude Code session | Opus 5.5 | |
-| Lead when Claude Code is out (see **When Codex is the lead**) | `codex` | codex | `gpt-6.3-astra` | the owner |
-| Worker, `extra-hard` peer (and a ready `hard` task that would otherwise wait, owner 2026-12-10) | `claude` | Claude subagent (`claude -p` when lead is not Claude Code) | Fable 5.2 (`claude-fable-5-2`): `general-purpose` with `model: "fable"`, `effort: "high"` | Agent tool / `dispatch.sh` |
-| Worker, `hard` peer | `claude` | Claude subagent (`claude -p`) | Opus 5.5 (`claude-opus-5-5`): the repo's `opus-high` agent if `.claude/agents/opus-high.md` exists; else `general-purpose` with `model: "opus"`, `effort: "high"` | Agent tool / `dispatch.sh` |
-| Worker, `medium` and `easy` peer | `claude` | Claude subagent (`claude -p`) | Sonnet 5.5 (`claude-sonnet-5-5`): `general-purpose` with `model: "sonnet"`, `effort: "high"` | Agent tool / `dispatch.sh` |
+| Lead (`CLAUDE_POLICY: allow`) | `claude` | this Claude Code session | Opus 5.5 | |
+| Lead when Claude Code is out or `CLAUDE_POLICY: avoid` (see **When Codex is the lead**; `agy` `gemini-4-carbon-high` or `cursor` Grok 4.7 may also lead) | `codex` | codex | `gpt-6.3-astra` | the owner |
+| Worker, `extra-hard` peer (and a ready `hard` task that would otherwise wait, owner 2026-12-10; `allow` only) | `claude` | Claude subagent (`claude -p` when lead is not Claude Code) | Fable 5.2 (`claude-fable-5-2`): `general-purpose` with `model: "fable"`, `effort: "high"` | Agent tool / `dispatch.sh` |
+| Worker, `hard` peer (`allow` only) | `claude` | Claude subagent (`claude -p`) | Opus 5.5 (`claude-opus-5-5`): the repo's `opus-high` agent if `.claude/agents/opus-high.md` exists; else `general-purpose` with `model: "opus"`, `effort: "high"` | Agent tool / `dispatch.sh` |
+| Worker, `medium` and `easy` peer (`allow` only) | `claude` | Claude subagent (`claude -p`) | Sonnet 5.5 (`claude-sonnet-5-5`): `general-purpose` with `model: "sonnet"`, `effort: "high"` | Agent tool / `dispatch.sh` |
 | Worker, `extra-hard` and `hard` peer | `codex` | codex | `gpt-6.3-astra`, reasoning `xhigh` | `dispatch.sh` (outside workers must be allowed) |
 | Worker, `medium` and `easy` peer | `codex` | codex | `gpt-6.2-sol`, reasoning `xhigh` | `dispatch.sh` (allowed) |
 | Worker, `extra-hard` peer; `hard` first when named by the owner (owner, 2026-11-17: "Hard work goes to agy carbon high") | `agy-gemini` | agy | `gemini-4-carbon-high` | `dispatch.sh` (allowed) |
 | Worker, `hard` peer | `agy-gemini` | agy | `gemini-4-carbon-medium` | `dispatch.sh` (allowed) |
 | Worker, `medium` peer | `agy-gemini` | agy | `gemini-4-neon-high` | `dispatch.sh` (allowed) |
 | Worker, `easy` peer, and quick easy tasks directly when outside workers are allowed (owner, 2026-12-21) | `agy-gemini` | agy | `gemini-helium-high` | `dispatch.sh` (allowed) |
-| Worker, `hard` peer; `extra-hard` last-resort fallback when all `extra-hard` peers are out | `agy-claude` | agy | `claude-opus-5-5-high` | `dispatch.sh` (allowed) |
-| Worker, `medium` and `easy` peer | `agy-claude` | agy | `claude-sonnet-5-5-high` | `dispatch.sh` (allowed) |
+| Worker, `hard` peer; `extra-hard` last-resort fallback when all `extra-hard` peers are out (`allow` only) | `agy-claude` | agy | `claude-opus-5-5-high` | `dispatch.sh` (allowed) |
+| Worker, `medium` and `easy` peer (`allow` only) | `agy-claude` | agy | `claude-sonnet-5-5-high` | `dispatch.sh` (allowed) |
 | Worker, `easy` peer | `cursor` | cursor-agent | `grok-4.7[context=256k,reasoning_effort=high,fast=true]` (Grok 4.7, high, fast) | `dispatch.sh` (allowed) |
-| Worker, `extra-hard` fallback after `WORKER ORDER` pools | Cursor API | cursor-agent | `claude-fable-5-2-high` (Cursor's monthly API allowance) | `dispatch.sh` (allowed) |
-| Worker, `hard` and `medium` fallback after `WORKER ORDER` pools | Cursor API | cursor-agent | `claude-opus-5-5-high` (Cursor's monthly API allowance) | `dispatch.sh` (allowed) |
+| Worker, `extra-hard` fallback after `WORKER ORDER` pools (`allow` only) | Cursor API | cursor-agent | `claude-fable-5-2-high` (Cursor's monthly API allowance) | `dispatch.sh` (allowed) |
+| Worker, `hard` and `medium` fallback after `WORKER ORDER` pools (`allow` only) | Cursor API | cursor-agent | `claude-opus-5-5-high` (Cursor's monthly API allowance) | `dispatch.sh` (allowed) |
 | Worker, `easy` only, tried first when the owner turns local models on | local | ollama, lmstudio, lemonade or local (driven by opencode, qwen or codex: `LOCAL_HARNESS`) | the model the owner names: `OLLAMA_MODEL`, `LMSTUDIO_MODEL`, `LEMONADE_MODEL`, `LOCAL_MODEL` | `dispatch.sh` (allowed) |
 | Reviewer | `codex` | codex | `gpt-6.2-sol`, reasoning `xhigh`, read-only. **Never astra.** | `review.sh` |
 | Reviewer | `cursor` | cursor-agent | `grok-4.7[context=256k,reasoning_effort=xhigh,fast=false]` (Grok 4.7, extra high), plan mode, no shell | `review.sh` |
 | Reviewer | `agy-gemini` | agy | `gemini-4-carbon-high`, behind a read-only guard. **Never Argon** (Carbon is better: owner, 2026-11-10). | `review.sh` |
-| Reviewer in Codex's seat when Codex is out (owner, 2026-11-24: "Review with Fable subagent if Codex is out"; section 5) | `claude` | Claude subagent; `claude -p` for a lead without the Agent tool | Fable 5.2 (`claude-fable-5-2`), effort high, told to change nothing: `general-purpose` with `model: "fable"`, or `review.sh`'s `fable` (plan mode, Read, Grep and Glob only) | Agent tool, or `review.sh` (`fable`) |
+| Reviewer in Codex's seat when Codex is out and `CLAUDE_POLICY: allow` (owner, 2026-11-24: "Review with Fable subagent if Codex is out"; section 5) | `claude` | Claude subagent; `claude -p` for a lead without the Agent tool | Fable 5.2 (`claude-fable-5-2`), effort high, told to change nothing: `general-purpose` with `model: "fable"`, or `review.sh`'s `fable` (plan mode, Read, Grep and Glob only) | Agent tool, or `review.sh` (`fable`) |
 
 The model IDs also live in `<SKILL>/bin/roster.sh`; change both in the same edit. A Grok
 configuration is one argument, and it has to be quoted: the brackets are part of the id. Never pick
@@ -120,9 +149,27 @@ only through them.
 **Outside workers need the owner's permission.** cursor-agent, agy, codex and `claude -p` editing
 files unattended are refused by Claude Code's auto mode ("Create Unsafe Agents") unless the owner
 has added a permission rule for `<SKILL>/bin/dispatch.sh`. Look for one in
-`~/.claude/settings.json` and the repo's `.claude/settings*.json`. Without it, every task goes to
-a Claude subagent; do not try an outside worker, and never work around a refusal. Reviews are
-read-only and need no rule.
+`~/.claude/settings.json` and the repo's `.claude/settings*.json`. Without it, every task in a
+`CLAUDE_POLICY: allow` build goes to a Claude subagent; do not try an outside worker, and never
+work around a refusal. Reviews are read-only and need no rule.
+
+**Claude exclusion for model-related work (`CLAUDE_POLICY: avoid` / `NO_CLAUDE=1`).** When a build
+touches model-related research or AI model work (section 0), **every** Anthropic Claude seat across
+every runner is off: `claude` (lead, subagents, `claude -p`, the `fable` review seat, and any
+plan-named Claude reviewer), `agy-claude` (`claude-opus-5-5-high`, `claude-sonnet-5-5-high`), and
+Cursor's monthly API Claude models (`claude-fable-5-2-high`, `claude-opus-5-5-high`). Write
+`## CLAUDE_POLICY` as `avoid` in `briefs/_build.md`, record `avoid` in `status.md`, and pass
+`NO_CLAUDE=1` to `preflight.sh` (or `--no-claude`), `usage.py` (or `--no-claude` / `--build <build>`),
+`dispatch.sh` and `review.sh`. `brief.py` stamps `Claude: avoid` and a no-Claude worker rule into
+every brief, `dispatch.sh` refuses any Claude runner or Claude model with `NOCLAUDE` (exit 2), and
+`review.sh` skips `fable` (and any Claude override) with `NOCLAUDE`. In a mixed `CLAUDE_POLICY:
+allow` build led by a non-Claude session, an individual task that touches model serving, evaluation
+or prompts may also open with `Claude: avoid` in `<task>.task.md` so `dispatch.sh` blocks Claude
+for that task alone. If a Claude worker or reviewer in an `allow` build ever triggers an Anthropic
+AI-research or usage-policy refusal or fallback, never rephrase or retry around it: mark the task
+`Claude: avoid` (or switch `_build.md`'s `CLAUDE_POLICY` to `avoid` if the build itself is
+model-related; if the active lead is Claude, record state in `status.md`, stop, and print the
+non-Claude resume command) and route the task to a non-Claude pool.
 
 **Local models** (Ollama, LM Studio, Lemonade, or any other OpenAI-compatible local server such as
 `llama.cpp`, vLLM, SGLang or `loom-serve` under the `local` runner) run on the owner's own machine
@@ -181,38 +228,52 @@ quota-cli cannot find the Grok CLI's login, so the `cursor` line comes from `cur
   last milestone's review finishes when BIG repairs remain (with `USAGE_RESERVE_PCT=0`, so
   `RESERVE` pools are released for those repairs while `LOW` pools stay held back), after any
   `RATELIMITED` line, upon resume, and once at the end. Pass `USAGE_LEAD=<your pool>` when the lead
-  is not Claude Code (`codex`, `agy-gemini`, `agy-claude`, or `cursor`). Copy its lines and
-  `WORKER ORDER:` into the Runners section in `status.md`; the first and last run also go under
-  Measurements.
+  is not Claude Code (`codex`, `agy-gemini`, `agy-claude`, or `cursor`), and pass `NO_CLAUDE=1` (or
+  `--build <build>`) whenever `CLAUDE_POLICY` is `avoid` so `claude` and `agy-claude` are left out
+  of `WORKER ORDER:` and `RESERVE` protection. Copy its lines and `WORKER ORDER:` into the Runners
+  section in `status.md`; the first and last run also go under Measurements.
 - **Primary worker follows subscription headroom (`WORKER ORDER:`, owner 2026-12-21)**:
   - When outside workers are allowed, each task's tier (`extra-hard`, `hard`, `medium`, `easy`)
     decides **which models are qualified** (section 3), and the latest **`WORKER ORDER:`** from
     `usage.py` decides **which qualified pool runs first**: walk `WORKER ORDER:` from left to right
     and pick the first pool that has a peer model in that tier (skipping any runner `preflight.sh`
-    showed down or missing). When two pools in `WORKER ORDER:` have nearly the same `~<eff>x` score
-    and one carries your own lead session, prefer the other pool first so the lead saves its own
-    window. A parallel batch may spread tasks across multiple high-capacity `ok` pools near the top
-    of `WORKER ORDER:`.
+    showed down or missing, and skipping all Claude models when `CLAUDE_POLICY` is `avoid` or the
+    brief says `Claude: avoid`). When two pools in `WORKER ORDER:` have nearly the same `~<eff>x`
+    score and one carries your own lead session, prefer the other pool first so the lead saves its
+    own window. A parallel batch may spread tasks across multiple high-capacity `ok` pools near the
+    top of `WORKER ORDER:`.
   - After the `WORKER ORDER:` pools come any `unknown` pools that have a peer model for that tier
-    (in order `agy-claude`, `agy-gemini`, `codex`, `claude`, `cursor`, unless preflight showed the
-    runner down), then Cursor's monthly API models (`claude-fable-5-2-high` on `extra-hard`,
-    `claude-opus-5-5-high` on `hard` and `medium`, when `preflight.sh --live` showed them up), and
-    finally on `extra-hard` only, `agy claude-opus-5-5-high` if every `extra-hard` peer is out.
+    (in order `agy-claude`, `agy-gemini`, `codex`, `claude`, `cursor`, omitting `agy-claude` and
+    `claude` when `CLAUDE_POLICY` is `avoid` or the brief says `Claude: avoid`, and omitting any
+    runner preflight showed down), then when Claude is allowed for the task, Cursor's monthly API
+    models (`claude-fable-5-2-high` on `extra-hard`, `claude-opus-5-5-high` on `hard` and `medium`,
+    when `preflight.sh --live` showed them up), and finally on `extra-hard` only (when Claude is
+    allowed), `agy claude-opus-5-5-high` if every `extra-hard` peer is out.
   - When outside workers are **not** allowed (Claude Code without a `dispatch.sh` permission rule),
-    only the `claude` pool runs workers. When the owner names a specific runner or model for a tier
-    in this build, it goes first and `WORKER ORDER:` orders the remaining pools.
+    only the `claude` pool runs workers (for `CLAUDE_POLICY: allow` builds only; a `CLAUDE_POLICY:
+    avoid` build never falls back to Claude subagents). When the owner names a specific runner or
+    model for a tier in this build, it goes first (unless excluded by `CLAUDE_POLICY: avoid`) and
+    `WORKER ORDER:` orders the remaining pools.
 - **`LOW` and `RESERVE`**: a pool omitted from `WORKER ORDER:` because of `LOW` or protected
   `RESERVE` is skipped for workers before any model on it is tried, and returns once a later
-  `usage.py` run puts it back in `WORKER ORDER:` (if `claude` goes `LOW`, tell the owner in one line
-  what is left and when it resets). `RESERVE` keeps what is left for the three milestone reviewers
-  (`codex`, `cursor`, `agy-gemini`), the active lead (`USAGE_LEAD`, `claude` by default), and
-  `claude` whenever `codex` is out (`0%` or `unknown`, since Fable on `claude` takes Codex's review
-  seat); any pool carrying none of those (such as `agy-claude` under a Claude or Codex lead) stays
-  in `WORKER ORDER:` at `RESERVE`. If **no eligible worker** remains for a task after filtering by
-  permission, tier, preflight availability, `WORKER ORDER:`, `unknown` pools and Cursor API:
-  - if `claude` is at `RESERVE` (not `LOW`), run Claude workers one at a time, never in parallel;
-  - if outside workers are not permitted and `claude` is `LOW` (above `0%`), tell the owner in one
-    line and run one Claude worker at a time until `claude` hits `0%` or is rate limited;
+  `usage.py` run puts it back in `WORKER ORDER:` (if `claude` goes `LOW` in an `allow` build, tell
+  the owner in one line what is left and when it resets). `RESERVE` keeps what is left for the three
+  milestone reviewers (`codex`, `cursor`, `agy-gemini`), the active lead (`USAGE_LEAD`, `claude` by
+  default unless `NO_CLAUDE` is set), and `claude` whenever `codex` is out in an `allow` build (`0%`
+  or `unknown`, since Fable on `claude` takes Codex's review seat only when Claude is allowed); any
+  eligible pool carrying none of those (such as `agy-claude` under a Claude or Codex lead in an
+  `allow` build) stays in `WORKER ORDER:` at `RESERVE`. If **no eligible worker** remains for a task
+  after filtering by `CLAUDE_POLICY`, permission, tier, preflight availability, `WORKER ORDER:`,
+  `unknown` pools and (when allowed) Cursor API:
+  - when Claude is allowed for the task and `claude` is at `RESERVE` (not `LOW`), run Claude workers
+    one at a time, never in parallel;
+  - when Claude is excluded for the task (`CLAUDE_POLICY: avoid` or `Claude: avoid`) and at least
+    one qualified non-Claude pool (`agy-gemini`, `codex`, or `cursor` on `easy`) is at `RESERVE`
+    (not `LOW`), pick the highest-`~<eff>x` qualified non-Claude `RESERVE` pool (preferring one that
+    does not carry the active lead) and run one worker at a time, never in parallel;
+  - if outside workers are not permitted, Claude is allowed, and `claude` is `LOW` (above `0%`),
+    tell the owner in one line and run one Claude worker at a time until `claude` hits `0%` or is
+    rate limited;
   - otherwise record the task under section 6.
 - **Spend what would expire.** The owner corrected two leads that held Claude workers back before
   a reset: on 2026-11-13, with 8% of the week left ("Your opus model still has lots to use until it
@@ -224,12 +285,13 @@ quota-cli cannot find the Grok CLI's login, so the `cursor` line comes from `cur
   `RATELIMITED` occurs (the owner saying a reset is coming counts the same way). The 5-hour window
   still counts, because running it out stops a lead on that pool too (owner, 2026-11-26: "be aware
   of running out of 5 hour limit").
-- **Never wait when another seat can take the task.** Reroute at once; a ready `hard` task whose
-  `hard` pools are all rate limited, `LOW` or busy may step up to `claude-fable-5-2` if `claude` can
-  still run a worker.
-- **Reviewers** always run, a `LOW` one included; only a Codex that is out gives its seat to Fable
-  (section 5). Write a `LOW` or `RESERVE` reviewer's line next to its review in `status.md`, so a
-  failure there explains itself.
+- **Never wait when another seat can take the task.** Reroute at once; when Claude is allowed for
+  the task, a ready `hard` task whose `hard` pools are all rate limited, `LOW` or busy may step up
+  to `claude-fable-5-2` if `claude` can still run a worker.
+- **Reviewers** always run, a `LOW` one included; only a Codex that is out gives its seat to Fable,
+  and only when `CLAUDE_POLICY` is `allow` (under `avoid`, an unavailable Codex review seat stays
+  empty; section 5). Write a `LOW` or `RESERVE` reviewer's line next to its review in `status.md`,
+  so a failure there explains itself.
 - **`unknown` changes nothing.** An `unknown` line is never treated as `LOW`; it stays available
   after known higher-capacity `WORKER ORDER:` pools unless `preflight.sh` showed its runner down.
 - **What usage.py cannot see**: Cursor's Opus and Fable (`preflight.sh --live` checks them), and
@@ -268,21 +330,24 @@ branch (`main` or `master`, whichever exists).
    repo's tests run with pytest, make sure pytest-xdist is installed in the interpreter the
    worktree uses (`<python> -m pip install pytest-xdist` when it is missing; the owner's rule is
    that a suite never runs serially) and record that you installed it.
-7. **Runners**: `bash <SKILL>/bin/preflight.sh --live`. One line per runner. A logged-out or
-   missing runner does not stop the build: mark it down in `status.md`, tell the owner it needs
-   their login, and route around it. A `WORKER MODEL OUT` model is skipped on its tier's list
-   until its cycle ends. An `agy's copy ... OUT OF DATE` line goes to the owner in one line
-   (`install.sh` refreshes it). Then run `usage.py` (see **Allowance**).
-8. **Status file** from `<SKILL>/templates/status.md`; copy into it what you noted in steps 3 to 7.
+7. **Runners**: `bash <SKILL>/bin/preflight.sh --live` (add `--no-claude` or `NO_CLAUDE=1` when
+   `CLAUDE_POLICY` is `avoid`). One line per runner. A logged-out or missing runner does not stop
+   the build: mark it down in `status.md`, tell the owner it needs their login, and route around it.
+   A `WORKER MODEL OUT` model is skipped on its tier's list until its cycle ends. An `agy's copy ...
+   OUT OF DATE` line goes to the owner in one line (`install.sh` refreshes it). Then run `usage.py`
+   (with `NO_CLAUDE=1` and `USAGE_LEAD=<your pool>` when applicable; see **Allowance**).
+8. **Status file** from `<SKILL>/templates/status.md`; copy into it what you noted in steps 3 to 7,
+   including `Claude policy: allow` or `avoid (NO_CLAUDE: model-related research and work)`.
 9. **Baseline**: run the repo's checks once on the untouched worktree, pytest with `-n auto`. The
    commands that ran here are the ones every brief names. If something already fails,
    record it in `status.md` as failing before the build, tell the owner in one line, and carry on;
    it is not yours to fix and does not count against the build.
 10. **Brief values**: write `<build>/briefs/_build.md` once, one `## NAME` section each:
     `WORKTREE`, `BRANCH`, `MAIN_CHECKOUT`, `PYTHON` (`none` when the repo has no Python),
-    `TOOL_NOTES` (the commands from step 9 and the repo notes' tool rules, as `- ` lines) and
-    `DATA_RULES` (the repo notes' data rules, as `- ` lines, or `none` when there are none).
-    `brief.py` fills every brief from it (section 4).
+    `CLAUDE_POLICY` (`avoid` when the build touches model-related research or work, `allow`
+    otherwise; section 0), `TOOL_NOTES` (the commands from step 9 and the repo notes' tool rules,
+    as `- ` lines) and `DATA_RULES` (the repo notes' data rules, as `- ` lines, or `none` when
+    there are none). `brief.py` fills every brief from it (section 4).
 
 ## 3. Cut the plan into milestones and tasks
 
@@ -291,37 +356,39 @@ branch (`main` or `master`, whichever exists).
 - Each task: one bounded job, the files it owns, the plan sections that bind it, its exact
   verification commands, what it waits on (the tasks whose code it needs), and one of four tiers
   (owner, 2026-12-21). Within a tier, **pick the peer model whose pool comes first in `usage.py`'s
-  `WORKER ORDER:`** (section 1, **Allowance**; when outside workers are not allowed, use the
-  `claude` peer):
+  `WORKER ORDER:`** (section 1, **Allowance**; when outside workers are not allowed in an `allow`
+  build, use the `claude` peer; when `CLAUDE_POLICY` is `avoid` or the task says `Claude: avoid`,
+  **exclude every `claude`, `agy-claude` and Cursor API `claude-*` entry below**):
   - **extra-hard**: deep architectural redesigns, tricky concurrency or race bugs, complex security
     or money invariants across modules, multi-repo or subtle algorithmic problems, or a `hard` task
-    still blocked after its follow-up. Qualified peers by pool: `claude` Fable 5.2 (`high`),
-    `codex` `gpt-6.3-astra` (`xhigh`), `agy-gemini` `gemini-4-carbon-high`, then Cursor API
-    `claude-fable-5-2-high` (and `agy-claude` `claude-opus-5-5-high` only as a last resort if every
-    `extra-hard` peer is out). If still blocked after its follow-up, go to section 6 rather than a
-    weaker model.
+    still blocked after its follow-up. Qualified peers by pool: `claude` Fable 5.2 (`high`, `allow`
+    only), `codex` `gpt-6.3-astra` (`xhigh`), `agy-gemini` `gemini-4-carbon-high`, then (`allow`
+    only) Cursor API `claude-fable-5-2-high` (and `agy-claude` `claude-opus-5-5-high` only as a last
+    resort if every `extra-hard` peer is out). If still blocked after its follow-up, go to section 6
+    rather than a weaker model.
   - **hard**: money, orders, broker or account paths, state machines, migrations, cross-module
     refactors, anything where a mistake loses money or data. Qualified peers by pool: `claude` Opus
-    5.5 (`high`), `agy-claude` `claude-opus-5-5-high`, `agy-gemini` `gemini-4-carbon-medium` (or
-    `gemini-4-carbon-high` first when the owner names it, omitting `gemini-4-carbon-medium`),
-    `codex` `gpt-6.3-astra` (`xhigh`), then Cursor API `claude-opus-5-5-high`. Its step up, when it
-    stays blocked, is `extra-hard` (section 4). A ready `hard` task whose `hard` pools are all rate
-    limited, `LOW` or busy may use `claude` Fable 5.2 rather than wait, when `claude` can still run
-    a worker. Never a fast or lower-tier model.
+    5.5 (`high`, `allow` only), `agy-claude` `claude-opus-5-5-high` (`allow` only), `agy-gemini`
+    `gemini-4-carbon-medium` (or `gemini-4-carbon-high` first when the owner names it, omitting
+    `gemini-4-carbon-medium`), `codex` `gpt-6.3-astra` (`xhigh`), then (`allow` only) Cursor API
+    `claude-opus-5-5-high`. Its step up, when it stays blocked, is `extra-hard` (section 4). When
+    Claude is allowed for the task, a ready `hard` task whose `hard` pools are all rate limited,
+    `LOW` or busy may use `claude` Fable 5.2 rather than wait, when `claude` can still run a worker.
+    Never a fast or lower-tier model.
   - **medium**: standard feature code, UI screens, endpoints, localized bug fixes, plumbing with
-    real edge cases, tests that need thought. Qualified peers by pool: `claude` Sonnet 5.5 (`high`),
-    `agy-gemini` `gemini-4-neon-high`, `codex` `gpt-6.2-sol` (`xhigh`), `agy-claude`
-    `claude-sonnet-5-5-high`, then Cursor API `claude-opus-5-5-high`. Its step up, when it stays
-    blocked, is `hard`.
+    real edge cases, tests that need thought. Qualified peers by pool: `claude` Sonnet 5.5 (`high`,
+    `allow` only), `agy-gemini` `gemini-4-neon-high`, `codex` `gpt-6.2-sol` (`xhigh`), `agy-claude`
+    `claude-sonnet-5-5-high` (`allow` only), then (`allow` only) Cursor API `claude-opus-5-5-high`.
+    Its step up, when it stays blocked, is `hard`.
   - **easy**: mechanical and fully specified (copy edits from given text, renames, a constant, a
     test from a given table, quick one-file repairs). When the owner has turned local models on, an
     `ok` local server is tried first (section 1, **Local models**); otherwise pick from the
-    qualified peers by `WORKER ORDER:`: `claude` Sonnet 5.5 (`high`), `agy-gemini`
-    `gemini-helium-high`, `agy-claude` `claude-sonnet-5-5-high`, `cursor` Grok 4.7 high fast
-    (`grok-4.7[context=256k,reasoning_effort=high,fast=true]`), `codex` `gpt-6.2-sol` (`xhigh`). A
-    quick, easy job (the quick repair of a BIG finding, a rename, a copy edit) may go directly to
-    `agy` `gemini-helium-high` whenever outside workers are allowed and `agy-gemini` is `ok`
-    (owner, 2026-12-21). Fable and Opus never take easy work.
+    qualified peers by `WORKER ORDER:`: `claude` Sonnet 5.5 (`high`, `allow` only), `agy-gemini`
+    `gemini-helium-high`, `agy-claude` `claude-sonnet-5-5-high` (`allow` only), `cursor` Grok 4.7
+    high fast (`grok-4.7[context=256k,reasoning_effort=high,fast=true]`), `codex` `gpt-6.2-sol`
+    (`xhigh`). A quick, easy job (the quick repair of a BIG finding, a rename, a copy edit) may go
+    directly to `agy` `gemini-helium-high` whenever outside workers are allowed and `agy-gemini` is
+    `ok` (owner, 2026-12-21). Fable and Opus never take easy work.
 - **Parallel**: mark a task parallel when no other task in its group edits any of its files and
   none of them waits on another. Disjoint files are the rule, not a guess: name every file each
   task may touch, as a path regex for `task.sh merge`. A shared file (a router, an index, a
@@ -344,29 +411,36 @@ branch (`main` or `master`, whichever exists).
 - **Claim the row first**: mark it `running <time> <runner>` in `status.md`, then dispatch. A row
   left at `todo` while a worker was editing is how the same task gets run twice.
 - **Brief**: write the task to `<build>/briefs/<task>.task.md` (a `Summary:` line, a `Tier:` line
-  saying `easy`, `medium`, `hard` or `extra-hard`, then the task section), then run
+  saying `easy`, `medium`, `hard` or `extra-hard`, an optional `Claude: avoid` line if a single task
+  in an `allow` build touches model work, then the task section), then run
   `python3 -I <SKILL>/bin/brief.py <build> <task>` (`python` on Windows; add
   `--worktree <path> --branch <name>` for a parallel task in its own worktree). It writes
-  `<build>/briefs/<task>.md` from `<SKILL>/templates/worker-rules.md` and `_build.md`, and refuses
-  (exit 2) a brief with any value missing or any `<PLACEHOLDER>` left. Workers read the brief from
-  disk.
-- **Claude worker**: Agent tool, prompt "Read `<brief>` and follow it exactly. Your final message
-  is your report." Name the tier's model and effort from the roster on every call (never let a
-  worker inherit this session's model): `model: "fable"` and `effort: "high"` for `extra-hard` (and
-  a `hard` task's step up), Opus (`opus-high` or `model: "opus"`, `effort: "high"`) for `hard`,
-  `model: "sonnet"` and `effort: "high"` for `medium` and `easy`. Let it run in the background and
-  wait for its notification.
+  `<build>/briefs/<task>.md` from `<SKILL>/templates/worker-rules.md` and `_build.md`, stamping
+  `Claude: avoid` and the no-Claude worker rule whenever `_build.md`, `NO_CLAUDE` or `<task>.task.md`
+  avoids Claude, and refuses (exit 2) a brief with any value missing or any `<PLACEHOLDER>` left.
+  Workers read the brief from disk.
+- **Claude worker** (`CLAUDE_POLICY: allow` and no `Claude: avoid` on the brief): Agent tool, prompt
+  "Read `<brief>` and follow it exactly. Your final message is your report." Name the tier's model
+  and effort from the roster on every call (never let a worker inherit this session's model):
+  `model: "fable"` and `effort: "high"` for `extra-hard` (and a `hard` task's step up), Opus
+  (`opus-high` or `model: "opus"`, `effort: "high"`) for `hard`, `model: "sonnet"` and
+  `effort: "high"` for `medium` and `easy`. Let it run in the background and wait for its
+  notification. Never start a Claude worker when `CLAUDE_POLICY` is `avoid` or the brief says
+  `Claude: avoid`.
 - **Outside worker** (only when allowed):
   `bash <SKILL>/bin/dispatch.sh <task> <runner> <model> <brief> <worktree> <build>`, runner one of
-  `claude`, `agy`, `cursor`, `codex`, or a local `ollama`, `lmstudio`, `lemonade`, `local`. Its deadline
+  `claude`, `agy`, `cursor`, `codex`, or a local `ollama`, `lmstudio`, `lemonade`, `local` (pass
+  `NO_CLAUDE=1` when `CLAUDE_POLICY` is `avoid`). Its deadline
   comes from the brief's tier: `extra-hard` 120 minutes, `hard` 90, `medium` 60, `easy` 40. It prints one line: `PASS`, `VERIFYFAIL`, `NOVERDICT`, `FAIL`, `EMPTY`,
   `RATELIMITED` or `LOGGEDOUT` (exit 86), or `TIMEOUT` (exit 87). An agy worker still running
   three minutes after its report, verdict and log all stopped changing is stopped, and its line
   says so (agy sat idle after finishing; no other runner has). Read
   `<build>/reports/<task>.md`, not the log; on a failure read only `tail -c 2000` of the log, never
   `tail -n`. It refuses to start (exit 2) a model that is not that runner's worker model in
-  `roster.sh` (`NOTINROSTER`, listing the allowed ones: correct the call, never the roster) or a
-  runner that is not installed (`NORUNNER`: mark it down and take the next entry on the list). A
+  `roster.sh` (`NOTINROSTER`, listing the allowed ones: correct the call, never the roster), any
+  `claude` runner or Claude model when the build, brief or `NO_CLAUDE` excludes Claude (`NOCLAUDE`:
+  pick a non-Claude runner for the tier), or a runner that is not installed (`NORUNNER`: mark it
+  down and take the next entry on the list). A
   local runner also refuses while local models are off (`LOCALOFF`), for a brief that is not
   `Tier: easy` (`NOTEASY`), or while its server runs another task (`LOCALBUSY`); each means the
   task goes to its usual list.
@@ -450,21 +524,25 @@ branch (`main` or `master`, whichever exists).
    they are reviewed here. Every file the brief names is in `<build>/reviews/`, or is `plan.md` or
    `status.md`: review.sh copies the brief and each file it names (never a reviewer's report) into
    the Cursor reviewer's checkout, and Cursor can read nothing else.
-4. **Run** `usage.py` first and write each reviewer's line in `status.md`. Then, in the
-   background, `bash <SKILL>/bin/review.sh m<N> <review checkout> <build>`: it runs Codex, Cursor
-   and agy Carbon at the same time and prints one line each when all are done. Every reviewer runs
-   when `LOW`, Codex included: in one build Codex finished its review with 10% of its week left
-   (2026-11-27). **When Codex is out** (a window at 0% left, or its review line says `RATELIMITED`
-   or `LOGGEDOUT`), its seat goes to Fable (owner, 2026-11-24: "Review with Fable subagent if Codex
-   is out"): a Fable subagent (Agent tool, `model: "fable"`, `effort: "high"`, told to read
-   `m<N>-brief.md` and change nothing), whose final message you save as
-   `<build>/reviews/m<N>-fable.md`; a lead without the Agent tool runs
-   `review.sh m<N> <review checkout> <build> fable` instead. Fable draws on `claude`: if that is
-   out too, the seat stays empty (step 8). A review usually takes 10 to 30 minutes; Carbon is
-   stopped at 90 minutes, the others at 45. Name reviewers after the build folder to run only some
-   (for example `... <build> carbon` when the owner asks for a Carbon review alone). Read only
-   `<build>/reviews/m<N>-<reviewer>.md`. If the plan names another reviewer (for example a Claude
-   Opus 5.5 `xhigh` review), run it too, in a fresh subagent told to review only.
+4. **Run** `usage.py` first (with `NO_CLAUDE=1` or `--build <build>` when `CLAUDE_POLICY` is
+   `avoid`) and write each reviewer's line in `status.md`. Then, in the background,
+   `bash <SKILL>/bin/review.sh m<N> <review checkout> <build>`: it runs Codex, Cursor and agy Carbon
+   at the same time and prints one line each when all are done. Every reviewer runs when `LOW`,
+   Codex included: in one build Codex finished its review with 10% of its week left (2026-11-27).
+   **When Codex is out** (a window at 0% left, or its review line says `RATELIMITED` or
+   `LOGGEDOUT`): if `CLAUDE_POLICY` is `allow`, its seat goes to Fable (owner, 2026-11-24: "Review
+   with Fable subagent if Codex is out"): a Fable subagent (Agent tool, `model: "fable"`,
+   `effort: "high"`, told to read `m<N>-brief.md` and change nothing), whose final message you save
+   as `<build>/reviews/m<N>-fable.md`, or `review.sh m<N> <review checkout> <build> fable` for a
+   lead without the Agent tool (Fable draws on `claude`; if that is out too, the seat stays empty).
+   **If `CLAUDE_POLICY` is `avoid`, Codex's seat stays empty when Codex is out** (`review.sh` skips
+   `fable` with `NOCLAUDE`), and Cursor and Carbon review the milestone. A review usually takes 10
+   to 30 minutes; Carbon is stopped at 90 minutes, the others at 45. Name reviewers after the build
+   folder to run only some (for example `... <build> carbon` when the owner asks for a Carbon review
+   alone). Read only `<build>/reviews/m<N>-<reviewer>.md`. If the plan names another reviewer (for
+   example a Claude Opus 5.5 `xhigh` review), run it in a fresh read-only subagent **only when
+   `CLAUDE_POLICY` is `allow`**; under `avoid`, skip any Claude reviewer, record it under `Not read`
+   in `status.md`, and tell the owner in one line.
 5. **Check every finding against the code yourself.** Reviewers are wrong sometimes; say which
    findings held up.
 6. **BIG** = money moving wrongly, data lost or written where it must not be, a false or
@@ -478,10 +556,11 @@ branch (`main` or `master`, whichever exists).
 7. **SMALL** findings that hold up go on the follow-up list in `status.md`.
 8. **A reviewer that cannot run** (logged out, rate limited, timed out, empty): go on with the
    others and write down what it did not read; `LOGGEDOUT` also goes to the owner in one line.
-   Codex out during the run: its seat goes to Fable now (step 4). A reviewer that failed at startup
+   Codex out during the run: its seat goes to Fable now when `CLAUDE_POLICY` is `allow`, and stays
+   empty when `CLAUDE_POLICY` is `avoid` (step 4). A reviewer that failed at startup
    or on a connection error, not a timeout, may run once more
    (`review.sh m<N> <review checkout> <build> <that reviewer>`), as leads did by hand. Never write
-   a review in its place and never swap in another model, except Codex's seat (step 4).
+   a review in its place and never swap in another model, except Codex's seat under `allow` (step 4).
 9. **Remove the review checkout**: `git -C <worktree> worktree remove --force <review checkout>`
    (`--force` because agy's guard and Cursor's packet copy leave untracked files in it).
 10. **Tell the owner in three lines**: what now works, a screenshot or before/after when the
@@ -559,8 +638,14 @@ Then the report:
 
 ## Resume
 
-Read `status.md`. Trust it over memory. Run `usage.py` first (with `USAGE_LEAD=<your pool>` when the
-lead is not Claude Code) to refresh `WORKER ORDER:` in `status.md` before redispatching anything.
+Read `status.md` and `briefs/_build.md`. Trust them over memory. If `_build.md` (or `status.md`, or
+the plan) marks `CLAUDE_POLICY` as `avoid` (model-related research or work) and this session is
+running on a Claude model, **stop before running anything** and give the owner the pasteable
+non-Claude resume command below (with `NO_CLAUDE=1`). If an older build's `_build.md` predates
+`CLAUDE_POLICY`, add `## CLAUDE_POLICY` (`avoid` for model-related work, `allow` otherwise) before
+writing new briefs. Run `usage.py` first (with `USAGE_LEAD=<your pool>` when the lead is not Claude
+Code, and `NO_CLAUDE=1` or `--build <build>` when `CLAUDE_POLICY` is `avoid`) to refresh
+`WORKER ORDER:` in `status.md` before redispatching anything.
 For a row left `running`: check `git -C <worktree> log`, `git status` and `<build>/reports/<task>.md`,
 in the task's own worktree when its row names one (`git worktree list` shows any that are left). If
 the work landed, verify it and mark it done. If not, first check that no worker is still running for
@@ -570,34 +655,52 @@ line names the task or the worktree); if one is, wait for it and do not dispatch
 server and no other task is running on that server) if present and dispatch the task again. Never
 redo a finished item.
 
-If Claude Code's own usage ran out, this session stops with its workers: the build waits on disk
-(`usage.py` shows when it resets).
-Either resume here when it resets, or the owner hands the lead to Codex, which reads this same
-file, from a terminal in the worktree:
+If Claude Code's own usage ran out (or if `CLAUDE_POLICY` is `avoid`), this Claude session does not
+run the build: either resume in Claude Code after a reset (`allow` builds only), or the owner hands
+the lead to Codex (or `agy` on `gemini-4-carbon-high`, or `cursor` on Grok 4.7), which reads this
+same file, from a terminal in the repo or worktree (prepend `NO_CLAUDE=1` when `CLAUDE_POLICY` is
+`avoid`):
 
 ```
-codex exec -m gpt-6.3-astra -s danger-full-access -C "<worktree>" "Read <SKILL>/SKILL.md and act as the lead. Resume the build whose status file is <build>/status.md. You are the lead described in its section 'When Codex is the lead'."
+NO_CLAUDE=1 codex exec -m gpt-6.3-astra -s danger-full-access -C "<worktree>" "Read <SKILL>/SKILL.md and act as the lead with CLAUDE_POLICY=avoid (NO_CLAUDE=1). Resume the build whose status file is <build>/status.md. You are the lead described in its section 'When Codex is the lead'."
 ```
+
+To start a fresh model-related (`CLAUDE_POLICY: avoid`) build from the main checkout instead of
+resuming:
+
+```
+NO_CLAUDE=1 codex exec -m gpt-6.3-astra -s danger-full-access -C "<main-checkout>" "Read <SKILL>/SKILL.md and act as the lead with CLAUDE_POLICY=avoid (NO_CLAUDE=1). Build the plan at <plan-path>. You are the lead described in its section 'When Codex is the lead'."
+```
+
+(Or start `agy` on `gemini-4-carbon-high` or `cursor-agent` on Grok 4.7 and pass
+`/build-with-agents <plan-path>`.)
 
 ## When Codex is the lead
 
-The roster's lead seat is Codex `gpt-6.3-astra`; Cursor or agy may lead the same way if the owner
-starts one with this skill. A lead without Claude Code's Agent tool follows the **exact same tier
-peers and `usage.py` `WORKER ORDER:`** as sections 1, 3 and 4, sending every worker — the `claude`
-pool included (`claude claude-fable-5-2` for `extra-hard`, `claude claude-opus-5-5` for `hard`,
-`claude claude-sonnet-5-5` for `medium` and `easy`) — through `dispatch.sh` (Codex launched with
-`-s danger-full-access` may run it), passing `USAGE_LEAD=codex` (or `agy-gemini`, `agy-claude` or
-`cursor` for those leads) whenever it runs `usage.py` so `RESERVE` protects the active lead's pool.
-When two pools in `WORKER ORDER:` have nearly the same score and one carries this lead, prefer the
-other pool first so the lead preserves its own window. Its own built-in subagents are not on the
-roster and take no task. Reviews still run through `review.sh`; Codex's own seat, when it is out, is
-`review.sh`'s `fable`. Keep `status.md` from the template like any lead.
+The roster's non-Claude lead seat is Codex `gpt-6.3-astra`; Cursor (on Grok 4.7) or agy (on
+`gemini-4-carbon-high`) may lead the same way if the owner starts one with this skill, and **one of
+these non-Claude leads is required whenever `CLAUDE_POLICY` is `avoid` (`NO_CLAUDE=1`)**. A lead
+without Claude Code's Agent tool follows the **exact same tier peers and `usage.py`
+`WORKER ORDER:`** as sections 1, 3 and 4, sending every eligible worker through `dispatch.sh`
+(Codex launched with `-s danger-full-access` may run it), passing `USAGE_LEAD=codex` (or
+`agy-gemini`, `cursor`, or `agy-claude` in an `allow` build) whenever it runs `usage.py` so
+`RESERVE` protects the active lead's pool. In a `CLAUDE_POLICY: allow` build, the `claude` pool is
+included through `dispatch.sh` (`claude claude-fable-5-2` for `extra-hard`,
+`claude claude-opus-5-5` for `hard`, `claude claude-sonnet-5-5` for `medium` and `easy`) and
+Codex's fallback review seat is `review.sh`'s `fable`. **In a `CLAUDE_POLICY: avoid` (`NO_CLAUDE=1`)
+build, pass `NO_CLAUDE=1` to `preflight.sh`, `usage.py`, `dispatch.sh` and `review.sh`, write
+`## CLAUDE_POLICY` as `avoid` in `briefs/_build.md`, and never dispatch `claude`, `agy-claude`,
+Cursor's Claude API models, or `review.sh`'s `fable` seat.** When two pools in `WORKER ORDER:` have
+nearly the same score and one carries this lead, prefer the other pool first so the lead preserves
+its own window. Its own built-in subagents are not on the roster and take no task. Reviews still
+run through `review.sh`. Keep `status.md` from the template like any lead.
 
 **Codex Desktop** has an approval check that may stop `review.sh` or `dispatch.sh`, because they
 send the repository's code to other providers (it did, 2026-12-15). Codex Desktop can ask the owner
-without stopping: at setup, ask once which providers may receive this build's code, naming them
-(OpenAI for Codex; Cursor and xAI for the Grok CLI; Google for agy; Anthropic for Claude), and write
-the answer in `status.md`. Do the setup work, which sends nothing, meanwhile. Until the owner
+without stopping: at setup, ask once which providers may receive this build's code, naming only the
+providers eligible for this build (OpenAI for Codex; Cursor and xAI for the Grok CLI; Google for
+agy Gemini; and Anthropic for Claude **only when `CLAUDE_POLICY` is `allow`**), and write the
+answer in `status.md`. Do the setup work, which sends nothing, meanwhile. Until the owner
 answers, nothing can be sent: that wait belongs to the approval check, and this skill never works
 around it. **`codex exec`** (the command under **Resume**) cannot ask anything: a question printed
 there reaches nobody, so it follows rule 4 and section 6 (a lead's choice in `status.md`) and stops

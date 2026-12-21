@@ -106,6 +106,7 @@ _default_local_harness() {  # OpenCode and Qwen Code speak Chat Completions, whi
   printf '%s' opencode
 }
 LOCAL_WORKERS="$(_setting LOCAL_WORKERS off)"
+NO_CLAUDE="$(_setting NO_CLAUDE off)"             # on/1/avoid excludes every Claude model (model-related research/work)
 LOCAL_HARNESS="$(_setting LOCAL_HARNESS "" | tr '[:upper:]' '[:lower:]')"  # opencode, qwen or codex
 [ -n "$LOCAL_HARNESS" ] || LOCAL_HARNESS="$(_default_local_harness)"
 OLLAMA_MODEL="$(_setting OLLAMA_MODEL "")"        # for example qwen3.8:27b
@@ -121,6 +122,37 @@ LOCAL_CONTEXT="$(_setting LOCAL_CONTEXT "")"                      # optional con
 LOCAL_MAX_OUTPUT="$(_setting LOCAL_MAX_OUTPUT "")"                # optional max output tokens for OpenCode v2
 LOCAL_RUNNERS="ollama lmstudio lemonade local"    # the order a task tries them in
 local_on() { case "$(printf '%s' "$LOCAL_WORKERS" | tr '[:upper:]' '[:lower:]')" in on|yes|true|1) return 0 ;; esac; return 1; }
+no_claude_on() { case "$(printf '%s' "$NO_CLAUDE" | tr '[:upper:]' '[:lower:]')" in on|yes|true|1|avoid|no-claude|no_claude) return 0 ;; esac; return 1; }
+is_claude_model() {  # true for any Anthropic Claude model ID across claude, agy and cursor
+  case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
+    claude*|*-claude-*|*/claude*|opus|opus-*|sonnet|sonnet-*|haiku|haiku-*|fable|fable-*) return 0 ;;
+  esac
+  return 1
+}
+_file_claude_avoid() {  # true when a _build*.md values file sets "## CLAUDE_POLICY" to avoid
+  [ -f "$1" ] || return 1
+  local v
+  v="$(tr -d '\000\r' < "$1" | awk '
+    /^##[[:space:]]+CLAUDE_POLICY[[:space:]]*$/ { inside=1; next }
+    /^##[[:space:]]+[A-Z_]+[[:space:]]*$/ { inside=0 }
+    inside && $0 !~ /^[[:space:]]*$/ { gsub(/^[[:space:]]+|[[:space:]]+$/, "", $0); print tolower($0); exit }
+  ')"
+  case "$v" in avoid|no-claude|no_claude) return 0 ;; esac
+  return 1
+}
+build_avoids_claude() {  # build_avoids_claude <build-dir>: env/local.env NO_CLAUDE or _build*.md CLAUDE_POLICY=avoid
+  no_claude_on && return 0
+  local d="${1:-}" f
+  [ -n "$d" ] && [ -d "$d/briefs" ] || return 1
+  for f in "$d/briefs/_build.md" "$d/briefs"/_build-*.md; do
+    _file_claude_avoid "$f" && return 0
+  done
+  return 1
+}
+brief_avoids_claude() {  # brief_avoids_claude <brief-or-review-brief>: true when a "Claude: avoid" line is present
+  [ -f "${1:-}" ] || return 1
+  tr -d '\000\r' < "$1" | grep -qiE '^claude(-policy)?:[[:space:]]*(avoid|no-claude|no_claude)[[:space:]]*$'
+}
 local_harness_ok() { case "$LOCAL_HARNESS" in codex|qwen|opencode) return 0 ;; esac; return 1; }
 local_url() {  # local_url <ollama|lmstudio|lemonade|local>
   case "$1" in

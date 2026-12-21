@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Check every runner before a build, one line each. Nothing here edits a file.
 #
-#   preflight.sh          logins, versions, that every roster model is listed, and that agy's copy
-#                         of this skill is current
-#   preflight.sh --live   also asks each reviewer model, claude -p, and Cursor's Opus and Fable
-#                         worker models for one word, read-only (about 2-4 min). Cursor's Opus and
-#                         Fable have a monthly allowance of their own that usage.py cannot see.
+#   preflight.sh [--no-claude]         logins, versions, that every roster model is listed, and that
+#                                      agy's copy of this skill is current (--no-claude, or
+#                                      NO_CLAUDE=1, skips every Claude runner and Claude worker model)
+#   preflight.sh --live [--no-claude]  also asks each reviewer model, claude -p, and Cursor's Opus and
+#                                      Fable worker models for one word, read-only (about 2-4 min;
+#                                      Claude probes are skipped when --no-claude or NO_CLAUDE=1 is set).
+#                                      Cursor's Opus and Fable have a monthly allowance of their own
+#                                      that usage.py cannot see.
 #
 # A runner that is down does not stop the build: the lead routes around it and writes it in
 # status.md. Only the owner logs a runner in; never handle the owner's credentials.
@@ -16,7 +19,14 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/roster.sh"
 # shellcheck source=deadline.sh
 . "$HERE/deadline.sh"  # run_deadline: the checks below need no GNU timeout
-LIVE=""; [ "${1:-}" = "--live" ] && LIVE=yes
+LIVE=""
+for arg in "$@"; do
+  case "$arg" in
+    --live) LIVE=yes ;;
+    --no-claude) NO_CLAUDE=on ;;
+    *) echo "usage: preflight.sh [--live] [--no-claude]" >&2; exit 2 ;;
+  esac
+done
 T="$(mktemp -d)"; CACHE_TMP=""
 trap 'rm -rf "$T" ${CACHE_TMP:+"$CACHE_TMP"}' EXIT
 
@@ -63,8 +73,10 @@ else
 fi
 
 # Claude Code. Its CLI (claude -p) runs the fable review seat, and workers when the lead is not
-# Claude Code.
-if command -v claude >/dev/null 2>&1; then
+# Claude Code. Skipped completely when Claude is excluded for model-related research and work.
+if no_claude_on; then
+  echo "claude : skipped (NO_CLAUDE: Claude models are excluded for model-related research and work)"
+elif command -v claude >/dev/null 2>&1; then
   line="claude : ok, $(claude --version 2>/dev/null | head -1); workers run as subagents of this session"
   if [ -n "$LIVE" ]; then
     if run_deadline 120 claude -p "Reply with the single word READY." --model "$CLAUDE_EASY_MODEL" --tools "" \
@@ -119,10 +131,15 @@ if [ -e "$CURSOR" ]; then
     echo "cursor : LOGGED OUT. The owner runs: $login"
   else
     rmiss="$(cursor_missing "$T/cursor.txt" "$CURSOR_REVIEW_MODEL")"
-    miss="$(cursor_missing "$T/cursor.txt" "$CURSOR_EASY_MODEL" "$CURSOR_OPUS_MODEL" "$CURSOR_FABLE_MODEL")"
+    if no_claude_on; then
+      miss="$(cursor_missing "$T/cursor.txt" "$CURSOR_EASY_MODEL")"
+    else
+      miss="$(cursor_missing "$T/cursor.txt" "$CURSOR_EASY_MODEL" "$CURSOR_OPUS_MODEL" "$CURSOR_FABLE_MODEL")"
+    fi
     if cursor_is_grok; then kind="the Grok CLI, $(run_deadline 30 "$CURSOR" --version 2>/dev/null | head -1 | cut -d' ' -f1-2)"
     else kind="the classic Cursor CLI"; fi
     line="cursor : ok, $kind; review model $CURSOR_REVIEW_MODEL"
+    no_claude_on && line="$line; Cursor Claude models skipped (NO_CLAUDE)"
     [ -n "$rmiss" ] && line="$line; REVIEW MODEL NOT LISTED:$rmiss (the Cursor reviewer is unavailable; do not replace it with another model)"
     [ -n "$miss" ] && line="$line; WORKER MODEL NOT LISTED:$miss (skip that entry on its tier's list and tell the owner; never substitute)"
     if [ -n "$LIVE" ]; then
@@ -137,18 +154,20 @@ if [ -e "$CURSOR" ]; then
       else line="$line; DID NOT ANSWER: $(tail -c 300 "$T/cursor-live.txt" | tr '\n' ' ')"; fi
       # Cursor's Opus and Fable draw on Cursor's monthly allowance for API models, not Grok's: both
       # were out until the cycle ended while Grok answered (2026-12-16). A model that is out
-      # answers at once and costs nothing.
-      wout=""
-      for m in "$CURSOR_OPUS_MODEL" "$CURSOR_FABLE_MODEL"; do
-        run_deadline 300 "$CURSOR" -p "${ro[@]}" --model "$m" --trust --workspace "$cws" --output-format text \
-          "Reply with the single word READY." </dev/null >"$T/cursor-w.txt" 2>&1
-        if grep -qiE "usage limit|hit your( [[:alnum:]-]+)? limit" "$T/cursor-w.txt"; then
-          wout="$wout $m (out of allowance$(grep -oiE 'cycle ends on [0-9/]+' "$T/cursor-w.txt" | head -1 | sed 's/^/; /'))"
-        elif ! grep -qi ready "$T/cursor-w.txt"; then
-          wout="$wout $m (did not answer: $(tail -c 120 "$T/cursor-w.txt" | tr '\n' ' '))"
-        fi
-      done
-      [ -n "$wout" ] && line="$line; WORKER MODEL OUT:$wout (skip it on its tier's list; Cursor Grok and the Cursor reviewer are not affected)"
+      # answers at once and costs nothing. Skipped when NO_CLAUDE is on.
+      if ! no_claude_on; then
+        wout=""
+        for m in "$CURSOR_OPUS_MODEL" "$CURSOR_FABLE_MODEL"; do
+          run_deadline 300 "$CURSOR" -p "${ro[@]}" --model "$m" --trust --workspace "$cws" --output-format text \
+            "Reply with the single word READY." </dev/null >"$T/cursor-w.txt" 2>&1
+          if grep -qiE "usage limit|hit your( [[:alnum:]-]+)? limit" "$T/cursor-w.txt"; then
+            wout="$wout $m (out of allowance$(grep -oiE 'cycle ends on [0-9/]+' "$T/cursor-w.txt" | head -1 | sed 's/^/; /'))"
+          elif ! grep -qi ready "$T/cursor-w.txt"; then
+            wout="$wout $m (did not answer: $(tail -c 120 "$T/cursor-w.txt" | tr '\n' ' '))"
+          fi
+        done
+        [ -n "$wout" ] && line="$line; WORKER MODEL OUT:$wout (skip it on its tier's list; Cursor Grok and the Cursor reviewer are not affected)"
+      fi
     fi
     echo "$line"
   fi
@@ -165,8 +184,13 @@ if [ -e "$AGY" ]; then
     echo "agy    : NO MODEL LIST ($(tail -c 200 "$T/agy.txt" | tr '\n' ' ')). The owner opens agy once and signs in"
   else
     rmiss="$(listed "$T/agy.txt" "$CARBON_REVIEW_MODEL")"
-    miss="$(listed "$T/agy.txt" "$AGY_OPUS_MODEL" "$AGY_SONNET_MODEL" "$AGY_CARBON_MODEL" "$AGY_CARBON_HIGH_MODEL" "$AGY_NEON_MODEL" "$AGY_EASY_MODEL")"
+    if no_claude_on; then
+      miss="$(listed "$T/agy.txt" "$AGY_CARBON_MODEL" "$AGY_CARBON_HIGH_MODEL" "$AGY_NEON_MODEL" "$AGY_EASY_MODEL")"
+    else
+      miss="$(listed "$T/agy.txt" "$AGY_OPUS_MODEL" "$AGY_SONNET_MODEL" "$AGY_CARBON_MODEL" "$AGY_CARBON_HIGH_MODEL" "$AGY_NEON_MODEL" "$AGY_EASY_MODEL")"
+    fi
     line="agy    : ok, $(run_deadline 30 "$AGY" --version 2>/dev/null | head -1); review model $CARBON_REVIEW_MODEL"
+    no_claude_on && line="$line; agy-claude models skipped (NO_CLAUDE)"
     [ -n "$rmiss" ] && line="$line; REVIEW MODEL NOT LISTED:$rmiss (the Carbon reviewer is unavailable; do not replace it with another model)"
     [ -n "$miss" ] && line="$line; WORKER MODEL NOT LISTED:$miss (skip that entry on its tier's list and tell the owner; never substitute)"
     if [ -n "$LIVE" ]; then

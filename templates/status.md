@@ -6,6 +6,7 @@ Started: <YYYY-MM-DD HH:MM> by <LEAD AND MODEL>.
 - Main checkout: `<MAIN_CHECKOUT>` (the owner's; never edited by the build)
 - Worktree: `<WORKTREE>`, branch `<BRANCH>`
 - Base branch `<BASE>`, its commit: `<FULL SHA>`
+- Claude policy: `<allow | avoid (NO_CLAUDE: model-related research and work)>`
 
 **READY / NOT READY: NOT READY** — <one line, rewritten in place as the build moves>
 
@@ -13,15 +14,15 @@ Started: <YYYY-MM-DD HH:MM> by <LEAD AND MODEL>.
 
 | Runner | Model | State | Since | Allowance left (usage.py line and time checked) |
 |---|---|---|---|---|
-| Claude subagent / `claude -p` (extra-hard) | claude-fable-5-2, high | <up / claude -p state> | | <claude line> |
-| Claude subagent / `claude -p` (hard) | claude-opus-5-5, high | <up / claude -p state> | | (same line) |
-| Claude subagent / `claude -p` (medium, easy) | claude-sonnet-5-5, high | <up / claude -p state> | | (same line) |
+| Claude subagent / `claude -p` (extra-hard) | claude-fable-5-2, high | <up / claude -p state / excluded (NO_CLAUDE)> | | <claude line> |
+| Claude subagent / `claude -p` (hard) | claude-opus-5-5, high | <up / claude -p state / excluded (NO_CLAUDE)> | | (same line) |
+| Claude subagent / `claude -p` (medium, easy) | claude-sonnet-5-5, high | <up / claude -p state / excluded (NO_CLAUDE)> | | (same line) |
 | codex (Sol review; Astra/Sol workers) | gpt-6.2-sol (review, medium/easy), gpt-6.3-astra (extra-hard/hard), xhigh | <up / logged out / down> | | <codex line> |
-| fable (review, Codex's seat when Codex is out) | claude-fable-5-2, high | <claude -p answered / did not> | | (the claude line) |
+| fable (review, Codex's seat when Codex is out and Claude allowed) | claude-fable-5-2, high | <claude -p answered / did not / excluded (NO_CLAUDE)> | | (the claude line) |
 | cursor (review; Grok easy worker) | grok-4.7[context=256k,reasoning_effort=xhigh,fast=false] (review), grok-4.7[context=256k,reasoning_effort=high,fast=true] (easy) | | | <cursor line> |
-| cursor Opus and Fable (workers) | claude-opus-5-5-high, claude-fable-5-2-high | <up / out until ...> | | not in usage.py: preflight --live |
+| cursor Opus and Fable (workers) | claude-opus-5-5-high, claude-fable-5-2-high | <up / out until ... / excluded (NO_CLAUDE)> | | not in usage.py: preflight --live |
 | agy Gemini (Carbon review; Carbon/Neon/Helium workers) | gemini-4-carbon-high (review, extra-hard), gemini-4-carbon-medium (hard), gemini-4-neon-high (medium), gemini-helium-high (easy) | | | <agy-gemini line> |
-| agy Opus and Sonnet (workers) | claude-opus-5-5-high, claude-sonnet-5-5-high | | | <agy-claude line> |
+| agy Opus and Sonnet (workers) | claude-opus-5-5-high, claude-sonnet-5-5-high | <up / excluded (NO_CLAUDE)> | | <agy-claude line> |
 | Local (easy only; <on / off>) | <ollama / lmstudio / lemonade / local and the model the owner named> | | | none: runs on the owner's machine |
 
 Worker order (from `usage.py`): `<WORKER ORDER line>`
@@ -57,7 +58,7 @@ done, partial, not merged (conflict), not done (why).
 
 ## Reviews
 
-| Milestone | Pin | Codex (or Fable in its seat) | Cursor | Carbon | BIG -> repair commit | Not read |
+| Milestone | Pin | Codex (or Fable when allow) | Cursor | Carbon | BIG -> repair commit | Not read |
 |---|---|---|---|---|---|---|
 
 ## Follow-up list (SMALL findings and observations; they become TODOS.md lines at the end)

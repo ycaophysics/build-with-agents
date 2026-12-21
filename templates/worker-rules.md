@@ -41,6 +41,7 @@ no extra features, no refactors, no other tasks, no outside reviewers, no agents
 
 ## Data safety
 <DATA_RULES>
+<CLAUDE_RULE>
 - Tests use fakes and temporary folders. No test may use real credentials, real money, the
   owner's database or caches, or the network, unless your task says so in writing.
 
@@ -48,7 +49,8 @@ no extra features, no refactors, no other tasks, no outside reviewers, no agents
 - Commit each coherent piece as soon as its tests pass, not the whole task at the end.
 - Message: one plain sentence or a few, saying what changed and why, in the style of this repo's
   `git log`. End with a blank line and a `Co-Authored-By:` line naming the model that actually did
-  the work (for example `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`).
+  the work (for example `Co-Authored-By: GPT-6.3 Astra <noreply@openai.com>` or
+  `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`).
 - Doc edits your task needs go in the same commit as the code. Edit docs in place: delete the old
   sentence and write the new one where it stood; never append a correction below it.
 

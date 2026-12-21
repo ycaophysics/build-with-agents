@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """How much allowance each build runner has left: one line per runner. Read-only; never blocks a build.
 
-    python3 -I usage.py      (python -I usage.py on Windows)
+    python3 -I usage.py [--no-claude] [--build <build-dir>]      (python -I usage.py on Windows)
 
 Every runner is read from quota-cli (install.sh installs it), which reads each CLI's stored login
 read-only and never refreshes it. agy-gemini is agy's Gemini pool, which Gemini Carbon, Neon and
@@ -44,6 +44,9 @@ as UTF-8 or as PowerShell's UTF-16). A leading ~ or %VAR% in a path is expanded.
                        Useful when a CLI does not report its plan tier (as agy does not today).
     USAGE_LEAD         pool carrying the current lead session (claude by default, or codex, cursor,
                        agy-gemini, agy-claude, none), so RESERVE holds back the active lead's pool.
+    NO_CLAUDE          on / 1 / avoid (or --no-claude, or --build <build-dir> whose _build*.md sets
+                       CLAUDE_POLICY to avoid): excludes claude and agy-claude from WORKER ORDER and
+                       RESERVE protection for model-related research and work.
     QUOTA_CLI      path to quota-cli                       (default: PATH, ~/.cargo/bin, ~/.local/bin)
     QUOTA_WATCH    optional path to a Python file that defines run_quota_cli(None) -> {stdout,
                    stderr, returncode}: a drop-in for quota-cli that works around its Windows
@@ -70,10 +73,12 @@ from pathlib import Path
 
 SKILL = Path(__file__).resolve().parent.parent
 PLAN_SETTINGS = ("CLAUDE_PLAN", "CODEX_PLAN", "CURSOR_PLAN", "AGY_PLAN", "USAGE_LEAD")
-SETTINGS = ("USAGE_LOW_PCT", "USAGE_RESERVE_PCT", "QUOTA_CLI", "QUOTA_WATCH", "HERMES", "CURSOR_AGENT") + PLAN_SETTINGS
+SETTINGS = ("USAGE_LOW_PCT", "USAGE_RESERVE_PCT", "NO_CLAUDE", "QUOTA_CLI", "QUOTA_WATCH", "HERMES", "CURSOR_AGENT") + PLAN_SETTINGS
 PATH_SETTINGS = ("QUOTA_CLI", "QUOTA_WATCH", "HERMES", "CURSOR_AGENT")
 QUOTA_RUNNERS = ("claude", "codex", "cursor")
 AGY_RUNNERS = ("agy-gemini", "agy-claude")
+CLAUDE_POOLS = ("claude", "agy-claude")
+NO_CLAUDE_TRUE = {"1", "on", "yes", "true", "avoid", "no-claude", "no_claude"}
 RUNNERS = QUOTA_RUNNERS + AGY_RUNNERS
 REVIEWER_POOLS = ("codex", "cursor", "agy-gemini")
 TIE_ORDER = ("agy-claude", "agy-gemini", "codex", "claude", "cursor")
@@ -154,6 +159,45 @@ def load_settings() -> dict:
         if cfg.get(key):
             cfg[key] = os.path.expandvars(os.path.expanduser(cfg[key]))
     return cfg
+
+
+def _file_claude_avoid(path: Path) -> bool:
+    try:
+        inside = False
+        for raw in read_text(path).splitlines():
+            line = raw.strip()
+            if re.match(r"^##\s+CLAUDE_POLICY\s*$", line):
+                inside = True
+            elif re.match(r"^##\s+[A-Z_]+\s*$", line):
+                inside = False
+            elif inside and line:
+                return line.lower() in ("avoid", "no-claude", "no_claude")
+    except (OSError, UnicodeError):
+        pass
+    return False
+
+
+def resolve_no_claude(argv: list[str], cfg: dict) -> bool:
+    if str(cfg.get("NO_CLAUDE") or "").strip().lower() in NO_CLAUDE_TRUE:
+        return True
+    it = iter(argv)
+    for arg in it:
+        if arg == "--no-claude":
+            return True
+        build_arg = None
+        if arg == "--build":
+            build_arg = next(it, None)
+        elif arg.startswith("--build="):
+            build_arg = arg.split("=", 1)[1]
+        if build_arg:
+            try:
+                briefs = Path(os.path.expandvars(os.path.expanduser(build_arg))) / "briefs"
+                candidates = [briefs / "_build.md"] + sorted(briefs.glob("_build-*.md"))
+                if any(_file_claude_avoid(p) for p in candidates if p.is_file()):
+                    return True
+            except OSError:
+                pass
+    return False
 
 
 def threshold(cfg: dict, key: str, default: float) -> float:
@@ -604,17 +648,19 @@ def describe(info: dict, low_pct: float, reserve_pct: float | None = None,
     return ("LOW" if low else "RESERVE" if reserve else "ok"), scrub(prefix + "; ".join(parts))
 
 
-def protected_reserve_pools(results: dict, cfg: dict) -> set[str]:
+def protected_reserve_pools(results: dict, cfg: dict, no_claude: bool = False) -> set[str]:
     """Pools held back at RESERVE: the three milestone reviewers, whichever pool carries the active lead
-    (USAGE_LEAD, default 'claude'), and 'claude' whenever Codex is out (0% or no numbers, since Fable on
-    claude takes Codex's review seat)."""
+    (USAGE_LEAD, default 'claude' unless no_claude is set), and 'claude' whenever Codex is out and Claude
+    is allowed (since Fable on claude takes Codex's review seat only when Claude is allowed)."""
     protected = set(REVIEWER_POOLS)
-    lead = str(cfg.get("USAGE_LEAD") or "claude").strip().lower()
-    if lead in RUNNERS:
+    default_lead = "none" if no_claude else "claude"
+    lead = str(cfg.get("USAGE_LEAD") or default_lead).strip().lower()
+    if lead in RUNNERS and not (no_claude and lead in CLAUDE_POOLS):
         protected.add(lead)
-    codex_wins = [w for w in dedupe_windows((results.get("codex") or {}).get("windows") or []) if w["left"] is not None]
-    if not codex_wins or any(w["left"] <= 0 for w in codex_wins):
-        protected.add("claude")
+    if not no_claude:
+        codex_wins = [w for w in dedupe_windows((results.get("codex") or {}).get("windows") or []) if w["left"] is not None]
+        if not codex_wins or any(w["left"] <= 0 for w in codex_wins):
+            protected.add("claude")
     return protected
 
 
@@ -656,7 +702,7 @@ def safe(fn, cfg: dict, runners) -> dict:
         return unknown(f"{fn.__name__} failed: {type(exc).__name__}", runners)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     try:
         if hasattr(sys.stdout, "reconfigure"):
             sys.stdout.reconfigure(errors="replace")
@@ -673,20 +719,26 @@ def main() -> int:
         except Exception as exc:  # advisory only: whatever went wrong, say so and carry on
             low_pct, reserve_pct = 10.0, 25.0
             results = unknown(f"usage check failed: {type(exc).__name__}", RUNNERS)
+        no_claude = resolve_no_claude(sys.argv[1:] if argv is None else argv, cfg)
         band = f"; RESERVE = {reserve_pct:g}% or less" if reserve_pct > low_pct else ""
+        nc_band = "; NO_CLAUDE = on" if no_claude else ""
         now_dt = datetime.now()
         now_ts = now_dt.timestamp()
-        protected = protected_reserve_pools(results, cfg)
-        print(f"usage checked {now_dt.strftime('%a %b %d %H:%M')}; LOW = {low_pct:g}% or less left in any window{band}")
+        protected = protected_reserve_pools(results, cfg, no_claude=no_claude)
+        print(f"usage checked {now_dt.strftime('%a %b %d %H:%M')}; LOW = {low_pct:g}% or less left in any window{band}{nc_band}")
         low, reserved, unsure, ranked = [], [], [], []
         for runner in RUNNERS:
             try:
                 info = results.get(runner) or {}
                 plan_label, mult = resolve_plan(runner, info.get("cli_plan"), cfg)
                 eligible, eff = worker_capacity(runner, info, mult, low_pct, reserve_pct, now_ts, protected)
+                if no_claude and runner in CLAUDE_POOLS:
+                    eligible = False
                 plan_head = f"{plan_label} {fmt_mult(mult)}" if (plan_label and plan_label != fmt_mult(mult)) else fmt_mult(mult)
                 tag = f"{plan_head}, {fmt_eff(eff)} left" if eff is not None else (plan_head if plan_label else "")
                 state, detail = describe(info, low_pct, reserve_pct, tag)
+                if no_claude and runner in CLAUDE_POOLS:
+                    detail = f"{detail}; excluded (NO_CLAUDE)"
                 if eligible and eff is not None:
                     ranked.append((-eff, -mult, TIE_ORDER.index(runner), runner, eff))
             except Exception:
@@ -697,6 +749,8 @@ def main() -> int:
         print("LOW: " + (", ".join(low) or "none"))
         print("RESERVE: " + (", ".join(reserved) or "none"))
         print("UNKNOWN: " + (", ".join(unsure) or "none"))
+        if no_claude:
+            print("NO_CLAUDE: " + ", ".join(CLAUDE_POOLS) + " excluded from WORKER ORDER")
         print("WORKER ORDER: " + (", ".join(f"{r} ({fmt_eff(e)})" for _, _, _, r, e in ranked) or "none"))
     except OSError:  # BrokenPipeError or closed stdout: exit 0 quietly per contract
         pass

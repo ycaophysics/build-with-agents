@@ -38,7 +38,9 @@
 #   87  TIMEOUT     still running at the deadline, and stopped. When it had already written its
 #                   report and verdict, the line says so: check that work as you would a PASS
 #   2   usage, missing file, the task is already running (lock), a model that is not one of this
-#       runner's worker models in roster.sh (NOTINROSTER), or a runner that is not installed
+#       runner's worker models in roster.sh (NOTINROSTER), a Claude runner or Claude model when
+#       Claude is excluded for model-related work (NOCLAUDE: NO_CLAUDE=1, _build.md CLAUDE_POLICY
+#       avoid, or a "Claude: avoid" line in the brief), or a runner that is not installed
 #       (NORUNNER; for a local runner, also a server that does not answer or does not list the
 #       model, or a harness that is not installed or not codex, qwen or opencode). A local runner also
 #       refuses while local workers are off (LOCALOFF), for a brief whose "Tier:" line is not
@@ -47,7 +49,8 @@
 #
 # These runners edit files unattended. Claude Code's auto mode refuses to start one ("Create
 # Unsafe Agents") unless the owner has allowed this script with a permission rule. A refusal is
-# not a failure to work around: give the task to a Claude subagent instead.
+# not a failure to work around: give the task to a Claude subagent instead (unless Claude is
+# excluded for model-related work, in which case record the task as not done).
 
 set -uo pipefail
 
@@ -97,6 +100,12 @@ elif ! roster_has "$ALLOWED" "$MODEL"; then
   exit 2
 fi
 [ -f "$BRIEF" ] || { echo "$TASK $RUNNER NOBRIEF $BRIEF does not exist" >&2; exit 2; }
+if [ "$RUNNER" = claude ] || is_claude_model "$MODEL"; then
+  if build_avoids_claude "$BUILD" || brief_avoids_claude "$BRIEF"; then
+    echo "$TASK $RUNNER NOCLAUDE Claude models are excluded for model-related research and work ('$MODEL'); pick a non-Claude runner for this tier" >&2
+    exit 2
+  fi
+fi
 # The brief's "Tier:" line: easy, medium, hard or extra-hard ("extra hard" is accepted too).
 TIER="$(grep -iE '^Tier:' "$BRIEF" | head -1 \
   | sed -E 's/^[Tt][Ii][Ee][Rr]:[[:space:]]*//; s/[[:space:]]+$//; s/^([Ee][Xx][Tt][Rr][Aa])[[:space:]_-]([Hh][Aa][Rr][Dd])$/\1-\2/' \

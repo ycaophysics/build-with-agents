@@ -9,7 +9,8 @@
 #
 # The brief must already be at <build>/reviews/<milestone>-brief.md. With no reviewer named,
 # codex, cursor and carbon run. fable runs only when named: it is Codex's seat when Codex is rate
-# limited or LOW (owner, 2026-11-24). A reviewer that cannot run is reported, never replaced by
+# limited or out (owner, 2026-11-24), and is skipped (NOCLAUDE) when Claude is excluded for
+# model-related research and work. A reviewer that cannot run is reported, never replaced by
 # another model.
 #
 # Read-only, per reviewer:
@@ -179,8 +180,14 @@ is_logged_out() {
   tail -c 4000 "$1" 2>/dev/null | grep -qiE "not logged in|log ?in required|login required|please (log|sign) ?in|sign ?in (is )?required|(codex|cursor-agent|agy|claude|grok) (auth )?login"
 }
 
-case " $REVIEWERS " in *" carbon "*) setup_carbon_guard ;; esac
-case " $REVIEWERS " in *" cursor "*) cursor_is_grok; setup_cursor_packet ;; esac
+AVOID_CLAUDE=""
+if build_avoids_claude "$BUILD" || brief_avoids_claude "$BRIEF"; then AVOID_CLAUDE=yes; fi
+if [ -z "$AVOID_CLAUDE" ] || ! is_claude_model "$CARBON_REVIEW_MODEL"; then
+  case " $REVIEWERS " in *" carbon "*) setup_carbon_guard ;; esac
+fi
+if [ -z "$AVOID_CLAUDE" ] || ! is_claude_model "$CURSOR_REVIEW_MODEL"; then
+  case " $REVIEWERS " in *" cursor "*) cursor_is_grok; setup_cursor_packet ;; esac
+fi
 
 model_of() { case "$1" in codex) echo "$CODEX_REVIEW_MODEL";; cursor) echo "$CURSOR_REVIEW_MODEL";; carbon) echo "$CARBON_REVIEW_MODEL";; fable) echo "$FABLE_REVIEW_MODEL";; esac; }
 
@@ -189,6 +196,9 @@ model_of() { case "$1" in codex) echo "$CODEX_REVIEW_MODEL";; cursor) echo "$CUR
 STARTED=""
 for r in $REVIEWERS; do
   case "$r" in codex|cursor|carbon|fable) ;; *) echo "$M $r UNKNOWN reviewer (want codex, cursor, carbon or fable)" >&2; continue ;; esac
+  if [ -n "$AVOID_CLAUDE" ] && { [ "$r" = fable ] || is_claude_model "$(model_of "$r")"; }; then
+    echo "$M $r:$(model_of "$r") NOCLAUDE NOT RUN: Claude models are excluded for model-related research and work"; continue
+  fi
   if [ "$r" = cursor ] && [ -n "$CURSOR_SKIP" ]; then
     echo "$M cursor:$(model_of cursor) NOT RUN:$CURSOR_SKIP"; continue
   fi
